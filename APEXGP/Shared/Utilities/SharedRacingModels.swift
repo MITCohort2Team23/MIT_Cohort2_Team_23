@@ -9,6 +9,10 @@ struct GPCircuit: Identifiable, Equatable {
     let lengthM: Double
     let tint: Color
     let pts: [CGPoint]
+    /// Host country (e.g. "Australia", "Italy", "United States"). Drives
+    /// flag-inspired circuit-outline colours; defaulted so newly added
+    /// circuits keep working and can resolve a flag palette dynamically.
+    var country: String = ""
 
     static func == (l: GPCircuit, r: GPCircuit) -> Bool { l.id == r.id }
 
@@ -19,36 +23,44 @@ struct GPCircuit: Identifiable, Equatable {
                   tint: Color(hex: "2B6CB0"),
                   pts: p([(0.10, 0.55), (0.12, 0.30), (0.28, 0.12), (0.50, 0.18), (0.58, 0.34), (0.74, 0.22),
                           (0.90, 0.30), (0.92, 0.55), (0.78, 0.72), (0.84, 0.88), (0.60, 0.90), (0.48, 0.72),
-                          (0.30, 0.84), (0.14, 0.78)])),
+                          (0.30, 0.84), (0.14, 0.78)]),
+                  country: "Australia"),
         GPCircuit(id: "CHN", name: "Chinese Grand Prix", place: "Shanghai International", lengthM: 5451,
                   tint: Color(hex: "C0392B"),
                   pts: p([(0.12, 0.62), (0.10, 0.38), (0.24, 0.22), (0.40, 0.30), (0.34, 0.46), (0.50, 0.52),
                           (0.68, 0.30), (0.88, 0.18), (0.92, 0.40), (0.78, 0.62), (0.82, 0.82), (0.55, 0.86),
-                          (0.32, 0.80)])),
+                          (0.32, 0.80)]),
+                  country: "China"),
         GPCircuit(id: "BHR", name: "Bahrain Grand Prix", place: "Sakhir · Bahrain", lengthM: 5412,
                   tint: Color(hex: "D68910"),
                   pts: p([(0.12, 0.30), (0.34, 0.14), (0.58, 0.22), (0.50, 0.38), (0.72, 0.44), (0.90, 0.30),
-                          (0.92, 0.62), (0.70, 0.84), (0.46, 0.74), (0.30, 0.88), (0.12, 0.70)])),
+                          (0.92, 0.62), (0.70, 0.84), (0.46, 0.74), (0.30, 0.88), (0.12, 0.70)]),
+                  country: "Bahrain"),
         GPCircuit(id: "ITA", name: "Italian Grand Prix", place: "Monza · Italy", lengthM: 5793,
                   tint: Color(hex: "1E8449"),
                   pts: p([(0.08, 0.50), (0.10, 0.22), (0.30, 0.12), (0.62, 0.12), (0.90, 0.20), (0.92, 0.46),
-                          (0.80, 0.58), (0.66, 0.56), (0.58, 0.74), (0.40, 0.88), (0.18, 0.84), (0.08, 0.70)])),
+                          (0.80, 0.58), (0.66, 0.56), (0.58, 0.74), (0.40, 0.88), (0.18, 0.84), (0.08, 0.70)]),
+                  country: "Italy"),
         GPCircuit(id: "SGP", name: "Singapore Grand Prix", place: "Marina Bay · Singapore", lengthM: 4940,
                   tint: Color(hex: "8E44AD"),
                   pts: p([(0.10, 0.20), (0.40, 0.12), (0.46, 0.30), (0.70, 0.28), (0.90, 0.38), (0.84, 0.58),
-                          (0.62, 0.52), (0.58, 0.72), (0.80, 0.86), (0.40, 0.90), (0.28, 0.68), (0.12, 0.62)])),
+                          (0.62, 0.52), (0.58, 0.72), (0.80, 0.86), (0.40, 0.90), (0.28, 0.68), (0.12, 0.62)]),
+                  country: "Singapore"),
         GPCircuit(id: "MIA", name: "Miami Grand Prix", place: "Miami Gardens · USA", lengthM: 5412,
                   tint: Color(hex: "16A5A5"),
                   pts: p([(0.10, 0.40), (0.28, 0.18), (0.56, 0.16), (0.62, 0.34), (0.84, 0.30), (0.92, 0.54),
-                          (0.76, 0.74), (0.52, 0.66), (0.36, 0.84), (0.16, 0.74)])),
+                          (0.76, 0.74), (0.52, 0.66), (0.36, 0.84), (0.16, 0.74)]),
+                  country: "United States"),
         GPCircuit(id: "MON", name: "Monaco Grand Prix", place: "Monte Carlo · Monaco", lengthM: 3337,
                   tint: Color(hex: "E84393"),
                   pts: p([(0.14, 0.20), (0.44, 0.12), (0.70, 0.22), (0.88, 0.18), (0.92, 0.42), (0.74, 0.52),
-                          (0.84, 0.70), (0.62, 0.88), (0.36, 0.76), (0.18, 0.84), (0.10, 0.50)])),
+                          (0.84, 0.70), (0.62, 0.88), (0.36, 0.76), (0.18, 0.84), (0.10, 0.50)]),
+                  country: "Monaco"),
         GPCircuit(id: "IMO", name: "Emilia-Romagna Grand Prix", place: "Imola · Italy", lengthM: 4909,
                   tint: Color(hex: "D35400"),
                   pts: p([(0.12, 0.50), (0.20, 0.24), (0.44, 0.16), (0.64, 0.30), (0.86, 0.22), (0.90, 0.50),
-                          (0.72, 0.62), (0.78, 0.82), (0.50, 0.88), (0.32, 0.70), (0.18, 0.78)]))
+                          (0.72, 0.62), (0.78, 0.82), (0.50, 0.88), (0.32, 0.70), (0.18, 0.78)]),
+                  country: "Italy")
     ]
 
     static func named(_ id: String) -> GPCircuit { all.first { $0.id == id } ?? all[0] }

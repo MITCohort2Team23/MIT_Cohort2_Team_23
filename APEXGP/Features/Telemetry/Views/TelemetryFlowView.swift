@@ -93,9 +93,13 @@ struct CircuitCard: View {
                 endPoint: .bottomTrailing
             )
 
+            // Circuit outline tinted with colours inspired by the host
+            // country's national flag. Shape is unchanged; only the stroke
+            // colour + glow adapt. Card, borders, typography & layout untouched.
+            let palette = circuit.flagPalette
             CircuitShape(pts: circuit.pts)
-                .stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                .shadow(color: circuit.tint.opacity(0.45), radius: 5)
+                .stroke(palette.outlineGradient, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .shadow(color: palette.glowColor.opacity(0.45), radius: 5)
                 .padding(.horizontal, 24)
                 .padding(.top, 20)
                 .padding(.bottom, 46)

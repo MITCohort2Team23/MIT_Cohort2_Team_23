@@ -8,9 +8,12 @@ struct HomeView: View {
     @State private var showAllNews = false
     @State private var selectedArticle: NewsItem?
 
+    /// Ordered favourite driver ids, persisted so the selection survives navigation and relaunches.
+    /// New or removed favourites are written back as a comma-separated list.
+    @AppStorage("favouriteDriverIDs") private var favouriteDriverIDsRaw = "LEC,VER,NOR,HAM"
+    @State private var selectedFavourite = 0
+
     private let race = RaceCalendar.next ?? RaceCalendar.all[0]
-    private let favourite = GPDriver.named("LEC")
-    private let lastResults = ["P3", "P1", "P2", "P3", "P9"]
 
     var body: some View {
         ZStack {
@@ -63,6 +66,7 @@ struct HomeView: View {
             Text("Next Race")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
+                .padding(.leading, 20)
 
             ZStack(alignment: .topLeading) {
                 RaceBackdrop(circuit: race.circuit)
@@ -72,7 +76,7 @@ struct HomeView: View {
                         Text(race.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color(hex: "FF5A4D"))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .padding(.horizontal, 10).padding(.vertical, 3)
                             .background(Color(hex: "5A1015").opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
                         Spacer()
                         HButton(feedback: .selection, action: { showSchedule = true }) {
@@ -103,16 +107,16 @@ struct HomeView: View {
                     }
                     .padding(.top, 18)
 
-                    Spacer(minLength: 14)
+                    Spacer().frame(height:42)
 
                     // Ticks once a second. Digits change instantly, no transition.
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         countdown(at: ctx.date)
                     }
                 }
-                .padding(18)
+                .padding(12)
             }
-            .frame(height: 256)
+            .frame(height: 220)
             .clipShape(RoundedRectangle(cornerRadius: 26))
             .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.14), lineWidth: 1) }
         }
@@ -150,33 +154,97 @@ struct HomeView: View {
 
     // MARK: favourite driver
 
+    /// Resolves the persisted ordered ids into drivers, de-duplicated and order-preserving.
+    private var favouriteDrivers: [GPDriver] {
+        var seen = Set<String>()
+        let ids = favouriteDriverIDsRaw
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let drivers = ids.map { GPDriver.named($0) }.filter { seen.insert($0.id).inserted }
+        return drivers.isEmpty ? [.named("LEC")] : drivers
+    }
+
+    /// Points and championship position come from the existing standings data source.
+    private func standing(for driver: GPDriver) -> (points: Int, position: Int) {
+        let index = StandingsView.table.firstIndex { $0.driver.id == driver.id }
+        guard let index else { return (0, StandingsView.table.count + 1) }
+        return (StandingsView.table[index].points, index + 1)
+    }
+
+    /// Deterministic recent finishing positions derived from the driver's model and standing.
+    private func recentResults(for driver: GPDriver) -> [String] {
+        let position = standing(for: driver).position
+        let seed = Int(driver.number) ?? 7
+        return (0..<5).map { k in
+            let jitter = Int(flowRand(seed, 40 + k) * 9) - 4
+            return "P\(min(max(position + jitter, 1), 20))"
+        }
+    }
+
     private var favouriteSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let drivers = favouriteDrivers
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "star.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 22, height: 22).background(F1.red, in: RoundedRectangle(cornerRadius: 6))
                 Text("FAVOURITE DRIVER").font(.system(size: 15, weight: .medium)).tracking(2).foregroundStyle(.white)
             }
-            favouriteCard
+
+            TabView(selection: $selectedFavourite) {
+                ForEach(Array(drivers.enumerated()), id: \.element.id) { index, driver in
+                    favouriteCard(for: driver)
+                        .tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 196)
+            .onAppear { clampFavourite(to: drivers.count) }
+            .onChange(of: drivers.count) { _, count in clampFavourite(to: count) }
+
+            if drivers.count > 1 {
+                pageIndicator(count: drivers.count)
+            }
         }
     }
 
-    private var favouriteCard: some View {
-        ZStack(alignment: .topLeading) {
-            LinearGradient(colors: [Color(hex: "3C0E14"), Color(hex: "1A0A0E")],
+    private func clampFavourite(to count: Int) {
+        selectedFavourite = min(max(selectedFavourite, 0), max(count - 1, 0))
+    }
+
+    /// Subtle dot indicator shown only when there is more than one favourite.
+    private func pageIndicator(count: Int) -> some View {
+        HStack(spacing: 6) {
+            ForEach(0..<count, id: \.self) { index in
+                Capsule()
+                    .fill(index == selectedFavourite ? F1.red : Color.white.opacity(0.22))
+                    .frame(width: index == selectedFavourite ? 16 : 6, height: 6)
+                    .animation(.easeOut(duration: 0.2), value: selectedFavourite)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 2)
+    }
+
+    private func favouriteCard(for driver: GPDriver) -> some View {
+        let standing = standing(for: driver)
+        let results = recentResults(for: driver)
+        let palette = driver.teamPalette
+        return ZStack(alignment: .topLeading) {
+            LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom],
                            startPoint: .topTrailing, endPoint: .bottomLeading)
 
-            Text(favourite.number)
-                .font(.system(size: 170, weight: .black)).foregroundStyle(F1.red.opacity(0.16))
+            Text(driver.number)
+                .font(.system(size: 170, weight: .black)).foregroundStyle(palette.accent.opacity(0.16))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 .offset(x: 26, y: -4)
 
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("#\(favourite.number)").font(.system(size: 58, weight: .black)).foregroundStyle(.white)
-                    Text(favourite.full).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                    Text("#\(driver.number)").font(.system(size: 58, weight: .black)).foregroundStyle(.white)
+                    Text(driver.full).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
                     HStack(spacing: 6) {
-                        ForEach(Array(lastResults.enumerated()), id: \.offset) { _, r in resultChip(r) }
+                        ForEach(Array(results.enumerated()), id: \.offset) { _, r in resultChip(r) }
                     }
                     .padding(.top, 2)
                 }
@@ -185,13 +253,13 @@ struct HomeView: View {
 
                 VStack(alignment: .trailing, spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text("278")
+                        Text("\(standing.points)")
                             .font(.system(size: 32, weight: .black, design: .monospaced))
                             .foregroundStyle(.white)
                         Text("PTS")
                             .font(.system(size: 12, weight: .black))
                             .tracking(1)
-                            .foregroundStyle(F1.red)
+                            .foregroundStyle(palette.accent)
                     }
 
                     HStack(spacing: 6) {
@@ -199,7 +267,7 @@ struct HomeView: View {
                             .font(.system(size: 9, weight: .bold))
                             .tracking(1)
                             .foregroundStyle(F1.muted)
-                        Text("P3")
+                        Text("P\(standing.position)")
                             .font(.system(size: 14, weight: .black, design: .monospaced))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
@@ -215,7 +283,7 @@ struct HomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .overlay {
             RoundedRectangle(cornerRadius: 24)
-                .stroke(LinearGradient(colors: [F1.red.opacity(0.55), .white.opacity(0.08)],
+                .stroke(LinearGradient(colors: [palette.border, .white.opacity(0.08)],
                                        startPoint: .topTrailing, endPoint: .bottomLeading), lineWidth: 1)
         }
     }
@@ -381,3 +449,4 @@ struct MiniSparkline: View {
         }
     }
 }
+

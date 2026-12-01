@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum F1 {
     static let background = Color(red: 0.035, green: 0.035, blue: 0.055)
@@ -35,4 +36,53 @@ extension Color {
         self.init(.sRGB, red: Double(r) / 255, green: Double(g) / 255,
                   blue: Double(b) / 255, opacity: Double(a) / 255)
     }
+
+    /// Multiplies the RGB channels to create a darker shade for subtle card gradients.
+    func darkened(_ factor: Double) -> Color {
+        let ui = UIColor(self)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return self }
+        return Color(.sRGB, red: Double(r) * factor, green: Double(g) * factor,
+                     blue: Double(b) * factor, opacity: Double(a))
+    }
 }
+
+// MARK: - Constructor palettes
+
+extension F1 {
+    /// Bright accent for a constructor, keyed by the team name carried on `GPDriver`.
+    /// Unknown constructors fall back to the driver's existing model colour.
+    static func teamAccent(for team: String) -> Color? {
+        switch team {
+        case "Ferrari":      return Color(hex: "E8002D")
+        case "Red Bull":     return Color(hex: "3671C6")
+        case "McLaren":      return Color(hex: "FF8000")
+        case "Mercedes":     return Color(hex: "00A19C")
+        case "Aston Martin": return Color(hex: "229971")
+        case "Alpine":       return Color(hex: "0093CC")
+        case "Williams":     return Color(hex: "1868DB")
+        case "Haas":         return Color(hex: "B6BABD")
+        case "Racing Bulls": return Color(hex: "6692FF")
+        case "Audi":         return Color(hex: "E4002B")
+        case "Cadillac":     return Color(hex: "D6B15E")
+        default:             return nil
+        }
+    }
+}
+
+/// A dark, readable card palette derived from a constructor's accent colour.
+struct TeamPalette {
+    let accent: Color
+
+    var backgroundTop: Color { accent.darkened(0.30) }
+    var backgroundBottom: Color { accent.darkened(0.10) }
+    var border: Color { accent.opacity(0.55) }
+}
+
+extension GPDriver {
+    /// Constructor colours for favourite-driver cards, derived from the team model.
+    var teamPalette: TeamPalette {
+        TeamPalette(accent: F1.teamAccent(for: team) ?? color)
+    }
+}
+

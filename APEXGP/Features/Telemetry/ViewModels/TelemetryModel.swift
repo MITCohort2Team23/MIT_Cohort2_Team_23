@@ -1,6 +1,7 @@
+import Foundation
 import SwiftUI
 
-// MARK: - 5. TELEMETRY MATHS ENGINE
+// MARK: - 5. TELEMETRY MATHS ENGINE & STATE STORE
 
 /// Smooth, monotone curve through every anchor.
 struct MonoCubic {
@@ -41,89 +42,22 @@ enum FlowMath {
     static let count = 201
     static let drs: [(Double, Double)] = [(0.0, 0.07), (0.49, 0.55), (0.89, 1.0)]
 
-    static func anchors(_ p: GPProfile, circuitLength: Double) -> [(Double, Double)] {
-        let top = p.top, s = top / 342, k = p.cornerK
-        func r(_ v: Double) -> Double { min(v * s, top - 4) }
-        func a(_ v: Double) -> Double { v * k }
-        let len = max(circuitLength, 1)
-        return [
-            (0.000, top - 10), (0.035, top - 3), (0.070, top), (0.092, r(300)), (0.106, r(170)),
-            (0.120, a(118)), (0.146, r(190)), (0.176, r(255)), (0.198, r(262)), (0.215, r(205)),
-            (0.230, a(164)), (0.262, r(236)), (0.300, r(292)), (0.322, r(205)), (0.340, a(96)),
-            (0.366, r(172)), (0.402, r(272)), (0.440, r(302)), (0.456, r(215)), (0.470, a(142)),
-            (0.500, r(250)), (0.525, r(316)), (0.548, r(332)), (0.565, r(322)), (0.581, p.t11Brake),
-            (0.620, p.t11Apex), (0.647, p.t11Exit), (0.668, r(215)), (0.695, a(118)), (0.705, p.t12Exit),
-            (0.705 + 50 / len, p.t12p50), (0.705 + 100 / len, p.t12p100),
-            (0.760, r(285)), (0.800, r(308)), (0.822, r(316)), (0.842, r(228)), (0.858, a(205)),
-            (0.890, r(290)), (0.925, r(332)), (0.955, top), (1.000, top - 10)
-        ]
-    }
-
-    static func speedSeries(_ p: GPProfile, circuitLength: Double) -> [Double] {
-        let f = MonoCubic(anchors(p, circuitLength: circuitLength))
-        return (0..<count).map { f.value(Double($0) / Double(count - 1)) }
-    }
-
-    static func smooth(_ a: [Double], window: Int = 2) -> [Double] {
-        a.indices.map { i in
-            let lo = max(0, i - window), hi = min(a.count - 1, i + window)
-            return a[lo...hi].reduce(0, +) / Double(hi - lo + 1)
-        }
-    }
-
-    static func brake(_ s: [Double]) -> [Double] {
-        var out = [Double](repeating: 0, count: s.count)
-        for i in 1..<s.count { out[i] = min(100, max(0, (s[i - 1] - s[i]) * 3.5)) }
-        return smooth(out)
-    }
-
-    static func series(_ m: FlowMetric, speed s: [Double], drsDelay: Double) -> [Double] {
-        switch m {
-        case .speed: return s
-        case .brake: return brake(s)
-        case .throttle:
-            let b = brake(s)
-            return smooth(s.indices.map { i in
-                let base = max(0, 100 - b[i] * 1.3)
-                return s[i] < 130 ? base * 0.62 : base
-            })
-        case .drs:
-            return smooth((0..<count).map { i in
-                let t = Double(i) / Double(count - 1)
-                return drs.contains { t >= $0.0 + drsDelay && t <= $0.1 } ? 100 : 0
-            })
-        case .rpm:
-            // Realistic F1 8-speed gearbox RPM curve derived from speed
-            return smooth(s.map { spd in
-                let gearBand = 42.0
-                let inGear = (spd.truncatingRemainder(dividingBy: gearBand)) / gearBand
-                let baseRpm = 6200.0 + (spd / 350.0) * 4400.0 + inGear * 2100.0
-                return min(13000.0, max(4500.0, baseRpm))
-            }, window: 1)
-        case .tyrePerformance:
-            // Estimated tyre condition (%) over lap distance from cornering & braking load
-            let b = brake(s)
-            var condition = 100.0
-            var out: [Double] = []
-            out.reserveCapacity(s.count)
-            for i in s.indices {
-                let load = (b[i] * 0.0014) + (s[i] > 260 ? 0.045 : 0.025)
-                condition = max(72.0, condition - load)
-                out.append(condition)
-            }
-            return smooth(out, window: 2)
-        }
-    }
-
     static func time(_ s: [Double], lap: Double, length: Double) -> [Double] {
-        let ds = length / Double(s.count - 1)
+        let ds = length / Double(max(s.count - 1, 1))
         var raw = [Double](repeating: 0, count: s.count)
         for i in 1..<s.count { raw[i] = raw[i - 1] + ds / (max((s[i] + s[i - 1]) / 2, 30) / 3.6) }
-        let k = lap / raw[s.count - 1]
+        guard let last = raw.last, last > 0 else { return raw }
+        let k = lap / last
         return raw.map { $0 * k }
     }
 }
 
+enum TelemetryLoadState: Equatable {
+    case idle
+    case loading(String)
+    case loaded
+    case failed(String)
+}
 
 /// Lives in RootTabView so switching tabs never loses your place.
 @Observable
@@ -135,10 +69,186 @@ final class TelemetryModel {
     var matchup: Matchup?
     var restoreToKeyMoments: Bool = false
 
+    // Race / Year / Session selection (provider routing is fully automatic in TelemetryManager)
+    var selectedYear: Int = 2025
+    var availableSessions: [TelemetrySessionOption] = []
+    var selectedSession: TelemetrySessionOption?
+    var sessionsLoading: Bool = false
+    var sessionsError: String?
+    var sessionDrivers: [GPDriver] = GPDriver.roster
+    var driversLoading: Bool = false
+
+    // Comparison loading/error state
+    var loadState: TelemetryLoadState = .idle
+    var selectedLapA: Int?
+    var selectedLapB: Int?
+
+    // Live polling state (only active during live sessions)
+    var isLiveStreaming: Bool = false
+    var liveStatusA: LiveCarStatus?
+    var liveStatusB: LiveCarStatus?
+    var liveError: String?
+
+    private var liveLastTimestamp: String?
+    private var loadTask: Task<Void, Never>?
+    private var sessionsTask: Task<Void, Never>?
+    private var driversTask: Task<Void, Never>?
+    private var livePollTask: Task<Void, Never>?
+
+    let supportedYears = [2026, 2025, 2024, 2023]
+
+    func selectCircuit(_ c: GPCircuit) {
+        loadTask?.cancel()
+        stopLivePolling()
+        circuit = c
+        step = .drivers
+        selectedLapA = nil
+        selectedLapB = nil
+        loadSessionsForCurrentCircuit()
+    }
+
+    func setYear(_ year: Int) {
+        guard selectedYear != year else { return }
+        loadTask?.cancel()
+        selectedYear = year
+        selectedLapA = nil
+        selectedLapB = nil
+        loadSessionsForCurrentCircuit()
+    }
+
+    func selectSession(_ session: TelemetrySessionOption) {
+        loadTask?.cancel()
+        selectedSession = session
+        selectedLapA = nil
+        selectedLapB = nil
+        loadDriversForSelectedSession()
+    }
+
+    func loadSessionsForCurrentCircuit() {
+        sessionsTask?.cancel()
+        driversTask?.cancel()
+        sessionsLoading = true
+        sessionsError = nil
+
+        let targetCircuit = circuit
+        let targetYear = selectedYear
+
+        sessionsTask = Task {
+            do {
+                let sessions = try await TelemetryManager.shared.loadSessions(
+                    for: targetCircuit,
+                    year: targetYear
+                )
+                guard !Task.isCancelled else { return }
+                availableSessions = sessions
+                if let prevCode = selectedSession?.code,
+                   let same = sessions.first(where: { $0.code == prevCode }) {
+                    selectedSession = same
+                } else {
+                    selectedSession = sessions.first(where: { $0.isLiveAvailable })
+                        ?? sessions.first(where: { $0.code == "Q" })
+                        ?? sessions.first(where: { $0.code == "R" })
+                        ?? sessions.first
+                }
+                sessionsLoading = false
+                loadDriversForSelectedSession()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                sessionsLoading = false
+                sessionsError = error.localizedDescription
+                let fallback = TelemetrySessionOption.defaultOptions(year: targetYear, circuit: targetCircuit)
+                availableSessions = fallback
+                if selectedSession == nil {
+                    selectedSession = fallback.first
+                }
+                sessionDrivers = GPDriver.roster
+            }
+        }
+    }
+
+    func loadDriversForSelectedSession() {
+        guard let session = selectedSession else { return }
+        driversTask?.cancel()
+        driversLoading = true
+        let targetCircuit = circuit
+
+        driversTask = Task {
+            do {
+                let drivers = try await TelemetryManager.shared.loadDrivers(
+                    for: targetCircuit,
+                    session: session
+                )
+                guard !Task.isCancelled else { return }
+                if !drivers.isEmpty {
+                    sessionDrivers = drivers
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                sessionDrivers = GPDriver.roster
+            }
+            driversLoading = false
+        }
+    }
+
     func startCompare() {
         guard let y = you, let r = rival else { return }
+        stopLivePolling()
+        let activeSession = selectedSession
+            ?? TelemetrySessionOption.defaultOptions(year: selectedYear, circuit: circuit).first!
+        selectedSession = activeSession
+
         matchup = Matchup(circuit: circuit, a: y, b: r)
         step = .versus
+        performComparisonFetch(
+            circuit: circuit,
+            driverA: y,
+            driverB: r,
+            session: activeSession,
+            lapA: selectedLapA,
+            lapB: selectedLapB,
+            forceRefresh: false,
+            transitionToResultsOnDone: false
+        )
+    }
+
+    func retryCompare() {
+        guard let y = you, let r = rival else { return }
+        let activeSession = selectedSession
+            ?? TelemetrySessionOption.defaultOptions(year: selectedYear, circuit: circuit).first!
+        performComparisonFetch(
+            circuit: circuit,
+            driverA: y,
+            driverB: r,
+            session: activeSession,
+            lapA: selectedLapA,
+            lapB: selectedLapB,
+            forceRefresh: true,
+            transitionToResultsOnDone: false
+        )
+    }
+
+    func refreshCachedTelemetry() {
+        retryCompare()
+    }
+
+    func selectLaps(lapA: Int?, lapB: Int?) {
+        selectedLapA = lapA
+        selectedLapB = lapB
+        guard let y = you, let r = rival, let session = selectedSession else { return }
+        performComparisonFetch(
+            circuit: circuit,
+            driverA: y,
+            driverB: r,
+            session: session,
+            lapA: lapA,
+            lapB: lapB,
+            forceRefresh: false,
+            transitionToResultsOnDone: false
+        )
     }
 
     /// Jump straight to a ready-made comparison (used by the Home shortcut).
@@ -148,5 +258,124 @@ final class TelemetryModel {
         rival = m.b
         matchup = m
         step = .results
+        if m.isPlaceholder {
+            let session = TelemetrySessionOption.defaultOptions(year: selectedYear, circuit: m.circuit)[0]
+            selectedSession = session
+            performComparisonFetch(
+                circuit: m.circuit,
+                driverA: m.a,
+                driverB: m.b,
+                session: session,
+                lapA: nil,
+                lapB: nil,
+                forceRefresh: false,
+                transitionToResultsOnDone: true
+            )
+        } else {
+            loadState = .loaded
+        }
+    }
+
+    // MARK: - Live Polling (active only for live sessions)
+
+    func toggleLiveStreaming() {
+        if isLiveStreaming {
+            stopLivePolling()
+        } else {
+            startLivePolling()
+        }
+    }
+
+    func startLivePolling() {
+        guard let m = matchup, m.isLive, let sk = m.openF1SessionKey,
+              let numA = m.driverNumbers.0, let numB = m.driverNumbers.1 else {
+            return
+        }
+        livePollTask?.cancel()
+        isLiveStreaming = true
+        liveError = nil
+        liveLastTimestamp = m.rawTimestamps.first?.last
+
+        livePollTask = Task {
+            while !Task.isCancelled && isLiveStreaming {
+                do {
+                    let tick = try await TelemetryManager.shared.fetchOpenF1LiveTick(
+                        sessionKey: sk,
+                        driverNumberA: numA,
+                        driverNumberB: numB,
+                        sinceDate: liveLastTimestamp
+                    )
+                    guard !Task.isCancelled else { break }
+                    if let a = tick.a { liveStatusA = a }
+                    if let b = tick.b { liveStatusB = b }
+                    if let ts = tick.latestTimestamp { liveLastTimestamp = ts }
+                    liveError = nil
+                } catch is CancellationError {
+                    break
+                } catch {
+                    liveError = error.localizedDescription
+                }
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
+    }
+
+    func stopLivePolling() {
+        isLiveStreaming = false
+        livePollTask?.cancel()
+        livePollTask = nil
+    }
+
+    func cancelActiveLoads() {
+        loadTask?.cancel()
+        sessionsTask?.cancel()
+        driversTask?.cancel()
+        stopLivePolling()
+    }
+
+    private func performComparisonFetch(
+        circuit: GPCircuit,
+        driverA: GPDriver,
+        driverB: GPDriver,
+        session: TelemetrySessionOption,
+        lapA: Int?,
+        lapB: Int?,
+        forceRefresh: Bool,
+        transitionToResultsOnDone: Bool
+    ) {
+        loadTask?.cancel()
+        let statusText = session.isLiveAvailable
+            ? "loading live telemetry..."
+            : "loading telemetry..."
+        loadState = .loading(statusText)
+
+        loadTask = Task {
+            do {
+                let realMatchup = try await TelemetryManager.shared.loadComparison(
+                    circuit: circuit,
+                    driverA: driverA,
+                    driverB: driverB,
+                    session: session,
+                    lapA: lapA,
+                    lapB: lapB,
+                    forceRefresh: forceRefresh
+                )
+                guard !Task.isCancelled else { return }
+                matchup = realMatchup
+                selectedLapA = realMatchup.lapNumbers[0]
+                selectedLapB = realMatchup.lapNumbers[1]
+                liveStatusA = nil
+                liveStatusB = nil
+                loadState = .loaded
+                if transitionToResultsOnDone {
+                    step = .results
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                loadState = .failed(error.localizedDescription)
+            }
+        }
     }
 }

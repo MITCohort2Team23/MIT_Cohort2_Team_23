@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct FlowResultsView: View {
+    @Bindable var model: TelemetryModel
     let m: Matchup
     @Binding var restoreToKeyMoments: Bool
     let onBack: () -> Void
@@ -9,6 +10,8 @@ struct FlowResultsView: View {
     @State private var metric: FlowMetric = .speed
     @State private var scrub: Double = 0.62
     @State private var appeared = false
+    @State private var isPlayingPlayback = false
+    @State private var playbackTask: Task<Void, Never>?
     @Namespace private var tabNS
 
     var body: some View {
@@ -16,11 +19,15 @@ struct FlowResultsView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
                     header.reveal(appeared, 0)
+                    statusBanner
                     driverComparison.reveal(appeared, 1)
                     traceCard.reveal(appeared, 2)
+                    if !m.tyreStints[0].isEmpty || !m.tyreStints[1].isEmpty || !m.lapSummaries[0].isEmpty || !m.lapSummaries[1].isEmpty {
+                        stintsAndLapsCard.reveal(appeared, 3)
+                    }
                     keyMoments
                         .id("keyMomentsSection")
-                        .reveal(appeared, 3)
+                        .reveal(appeared, 4)
                 }
                 .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 24)
             }
@@ -33,35 +40,127 @@ struct FlowResultsView: View {
                     }
                 }
             }
+            .onDisappear {
+                stopPlayback()
+                model.stopLivePolling()
+            }
         }
     }
 
+    // MARK: - Header & Status
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button(action: onBack) {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
-                    Text("DRIVERS").font(.system(size: 12, weight: .black)).tracking(1)
-                }.foregroundStyle(F1.red)
-            }.buttonStyle(.plain)
+            HStack {
+                Button(action: onBack) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
+                        Text("DRIVERS").font(.system(size: 12, weight: .black)).tracking(1)
+                    }.foregroundStyle(F1.red)
+                }.buttonStyle(.plain)
+
+                Spacer()
+
+                // Small informational label only (no manual provider selection)
+                statusLabelPill
+            }
 
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(m.circuit.name.uppercased())  •  QUALI")
-                        .font(.system(size: 10, weight: .bold)).tracking(1.5).foregroundStyle(F1.red)
+                    Text("\(m.circuit.name.uppercased())  •  \(m.sessionTitle.uppercased())")
+                        .font(.system(size: 10, weight: .bold)).tracking(1.3)
+                        .foregroundStyle(m.isLive ? F1.green : F1.red)
                         .lineLimit(1).minimumScaleFactor(0.7)
                     Text("TELEMETRY").font(.system(size: 38, weight: .black))
                         .foregroundStyle(LinearGradient(colors: [.white, .white.opacity(0.5)],
                                                         startPoint: .top, endPoint: .bottom))
                 }
                 Spacer()
-                Text("Q3").font(.system(size: 12, weight: .black)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(F1.redGradient, in: Capsule())
-                    .shadow(color: F1.red.opacity(0.55), radius: 10, y: 3)
+                sessionCodeBadge
             }
         }
     }
+
+    private var statusLabelPill: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(m.isLive ? F1.green : (m.dataStatus == .cached ? F1.yellow : F1.purple))
+                .frame(width: 6, height: 6)
+            Text(m.dataStatus.rawValue)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+            if m.dataStatus == .cached {
+                Button {
+                    model.refreshCachedTelemetry()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(F1.muted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(F1.surfaceHi, in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+    }
+
+    private var sessionCodeBadge: some View {
+        HStack(spacing: 5) {
+            if m.isLive || model.isLiveStreaming {
+                Circle().fill(.white).frame(width: 6, height: 6).pulse()
+                Text("LIVE").font(.system(size: 11, weight: .black))
+            } else {
+                Text(m.sessionCode).font(.system(size: 12, weight: .black))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background {
+            if m.isLive || model.isLiveStreaming {
+                Capsule().fill(F1.green)
+            } else {
+                Capsule().fill(F1.redGradient)
+            }
+        }
+        .shadow(color: (m.isLive ? F1.green : F1.red).opacity(0.55), radius: 10, y: 3)
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        switch model.loadState {
+        case .loading(let msg):
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small).tint(F1.red)
+                Text(msg)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+            .padding(12)
+            .background(F1.surfaceHi, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(F1.red.opacity(0.45), lineWidth: 1))
+        case .failed(let err):
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(F1.yellow)
+                Text(err)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(3)
+                Spacer()
+                Button("Retry") { model.retryCompare() }
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(F1.red)
+            }
+            .padding(12)
+            .background(F1.surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(F1.yellow.opacity(0.45), lineWidth: 1))
+        default:
+            EmptyView()
+        }
+    }
+
+    // MARK: - Driver Comparison
 
     private var driverComparison: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -85,7 +184,11 @@ struct FlowResultsView: View {
 
     private func driverCard(_ i: Int) -> some View {
         let d = m.driver(i), color = m.color(i), isSessionLeader = m.winner == i
-        let sessionPosition = isSessionLeader ? "P1" : "P2"
+        let livePos = i == 0 ? model.liveStatusA?.position : model.liveStatusB?.position
+        let resolvedPos = livePos ?? m.driverPositions[i]
+        let sessionPosition = resolvedPos.map { "P\($0)" } ?? (isSessionLeader ? "P1" : "P2")
+        let compound = m.compounds[i]
+        let lapNum = m.lapNumbers[i]
 
         return ZStack(alignment: .bottomLeading) {
             LinearGradient(
@@ -114,6 +217,15 @@ struct FlowResultsView: View {
                         .background(isSessionLeader ? color : F1.background.opacity(0.75), in: Capsule())
                         .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 1))
                     Spacer()
+                    if let compound {
+                        let stintColor = TyreStintInfo(stintNumber: 1, compound: compound, lapStart: 1, lapEnd: 1, lapsCount: 1, tyreAge: nil, freshTyre: nil).compoundColor
+                        Text(String(compound.prefix(1)))
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundStyle(stintColor)
+                            .frame(width: 22, height: 22)
+                            .background(.black.opacity(0.65), in: Circle())
+                            .overlay(Circle().stroke(stintColor, lineWidth: 1.5))
+                    }
                 }
 
                 Spacer(minLength: 8)
@@ -135,14 +247,21 @@ struct FlowResultsView: View {
                         .lineLimit(1)
                 }
 
-                Text(m.lapString(i))
-                    .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.5), lineWidth: 1))
-                    .padding(.top, 4)
+                HStack(spacing: 6) {
+                    Text(m.lapString(i))
+                        .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(.white)
+                    if let lapNum {
+                        Text("L\(lapNum)")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(F1.muted)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.5), lineWidth: 1))
+                .padding(.top, 4)
             }
             .padding(12)
         }
@@ -155,6 +274,8 @@ struct FlowResultsView: View {
         }
     }
 
+    // MARK: - Trace Card + Smooth Gauges
+
     private var traceCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             metricTabs
@@ -162,24 +283,63 @@ struct FlowResultsView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(metric.rawValue.uppercased()) TRACE").font(.system(size: 15, weight: .black)).foregroundStyle(.white)
-                    Text("Drag to scrub the lap").font(.system(size: 9, weight: .medium)).foregroundStyle(F1.muted)
+                    Text(model.isLiveStreaming ? "Live telemetry updates" : "Drag to scrub or play lap")
+                        .font(.system(size: 9, weight: .medium)).foregroundStyle(F1.muted)
                 }
                 Spacer()
-                HStack(spacing: 12) {
-                    LegendDot(color: m.colorA, name: m.a.id)
-                    LegendDot(color: m.colorB, name: m.b.id)
+                HStack(spacing: 8) {
+                    HButton(feedback: .selection, action: { togglePlayback() }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: isPlayingPlayback ? "pause.fill" : "play.fill")
+                                .font(.system(size: 9, weight: .bold))
+                            Text(isPlayingPlayback ? "Pause" : "Play")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(isPlayingPlayback ? F1.red : F1.background, in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    if m.isLive && m.openF1SessionKey != nil {
+                        HButton(feedback: .selection, action: { model.toggleLiveStreaming() }) {
+                            HStack(spacing: 4) {
+                                Circle().fill(model.isLiveStreaming ? F1.green : F1.muted).frame(width: 6, height: 6)
+                                Text("Live")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundStyle(model.isLiveStreaming ? F1.green : F1.muted)
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(F1.background, in: Capsule())
+                            .overlay(Capsule().stroke((model.isLiveStreaming ? F1.green : Color.white).opacity(0.22), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+            }
+
+            HStack(spacing: 12) {
+                LegendDot(color: m.colorA, name: m.a.id)
+                LegendDot(color: m.colorB, name: m.b.id)
+                Spacer()
+                Text(m.statusSummary)
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(F1.muted.opacity(0.85))
+                    .lineLimit(1)
             }
 
             FlowTraceGraph(m: m, metric: metric, scrub: $scrub).id(metric).frame(height: 250)
 
+            liveTelemetryStrip
+
             Text(metric.blurb).font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, -5)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, -2)
 
             HStack {
                 Text("0 m"); Spacer()
-                Text("\(Int(m.circuit.lengthM / 2)) m"); Spacer()
-                Text("\(Int(m.circuit.lengthM)) m")
+                Text("\(Int(m.circuitLengthM / 2)) m"); Spacer()
+                Text("\(Int(m.circuitLengthM)) m")
             }
             .font(.system(size: 8, weight: .bold)).foregroundStyle(F1.muted)
 
@@ -216,6 +376,218 @@ struct FlowResultsView: View {
                                        startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+    }
+
+    private var liveTelemetryStrip: some View {
+        let sampleA = (model.isLiveStreaming ? model.liveStatusA?.sample : nil) ?? m.telemetrySample(driverIndex: 0, at: scrub)
+        let sampleB = (model.isLiveStreaming ? model.liveStatusB?.sample : nil) ?? m.telemetrySample(driverIndex: 1, at: scrub)
+
+        return HStack(spacing: 8) {
+            driverGaugeColumn(driver: m.a, color: m.colorA, sample: sampleA)
+            driverGaugeColumn(driver: m.b, color: m.colorB, sample: sampleB)
+        }
+        .animation(.easeOut(duration: 0.16), value: scrub)
+        .animation(.easeOut(duration: 0.25), value: model.liveStatusA?.timestamp)
+    }
+
+    private func driverGaugeColumn(driver: GPDriver, color: Color, sample: CarTelemetrySample) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(driver.id)
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(sample.isDRSOpen ? "DRS" : "DRS OFF")
+                    .font(.system(size: 8, weight: .black))
+                    .foregroundStyle(sample.isDRSOpen ? F1.green : F1.muted)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background((sample.isDRSOpen ? F1.green : Color.white).opacity(0.12), in: Capsule())
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(Int(sample.speed.rounded()))")
+                    .font(.system(size: 20, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText())
+                Text("km/h")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(F1.muted)
+                Spacer()
+                Text("G\(sample.gearDisplay)")
+                    .font(.system(size: 13, weight: .black, design: .monospaced))
+                    .foregroundStyle(color)
+                    .contentTransition(.numericText())
+            }
+
+            HStack(spacing: 4) {
+                Text("\(Int(sample.rpm.rounded()))")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .contentTransition(.numericText())
+                Text("RPM")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(F1.muted)
+            }
+
+            VStack(spacing: 4) {
+                barIndicator(label: "THR", value: sample.throttle, tint: F1.green)
+                barIndicator(label: "BRK", value: sample.brake, tint: F1.red)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(F1.background.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.28), lineWidth: 1))
+    }
+
+    private func barIndicator(label: String, value: Double, tint: Color) -> some View {
+        let clamped = min(max(value, 0), 100)
+        return HStack(spacing: 5) {
+            Text(label)
+                .font(.system(size: 7, weight: .black, design: .monospaced))
+                .foregroundStyle(F1.muted)
+                .frame(width: 22, alignment: .leading)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.08))
+                    Capsule().fill(tint).frame(width: g.size.width * CGFloat(clamped / 100))
+                }
+            }
+            .frame(height: 5)
+            Text("\(Int(clamped.rounded()))%")
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(width: 26, alignment: .trailing)
+                .contentTransition(.numericText())
+        }
+    }
+
+    // MARK: - Tyre Stints & Lap Comparisons
+
+    private var stintsAndLapsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                SectionTitle("STINTS & LAP COMPARISON")
+                Spacer()
+                Text(m.dataStatus.rawValue)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(F1.muted)
+            }
+
+            if !m.lapSummaries[0].isEmpty || !m.lapSummaries[1].isEmpty {
+                HStack(spacing: 10) {
+                    lapPickerMenu(index: 0, driver: m.a, color: m.colorA, laps: m.lapSummaries[0], selectedLap: model.selectedLapA) { lapNum in
+                        model.selectLaps(lapA: lapNum, lapB: model.selectedLapB)
+                    }
+                    lapPickerMenu(index: 1, driver: m.b, color: m.colorB, laps: m.lapSummaries[1], selectedLap: model.selectedLapB) { lapNum in
+                        model.selectLaps(lapA: model.selectedLapA, lapB: lapNum)
+                    }
+                }
+            }
+
+            stintRow(driver: m.a, color: m.colorA, stints: m.tyreStints[0])
+            stintRow(driver: m.b, color: m.colorB, stints: m.tyreStints[1])
+        }
+        .padding(16)
+        .flowCard()
+    }
+
+    private func lapPickerMenu(
+        index: Int,
+        driver: GPDriver,
+        color: Color,
+        laps: [LapSummaryInfo],
+        selectedLap: Int?,
+        onSelect: @escaping (Int) -> Void
+    ) -> some View {
+        let activeLap = selectedLap ?? m.lapNumbers[index]
+        return Menu {
+            ForEach(laps) { l in
+                Button {
+                    onSelect(l.lapNumber)
+                } label: {
+                    let pb = l.isPersonalBest ? " ★ PB" : ""
+                    let comp = l.compound.map { " (\($0.prefix(1)))" } ?? ""
+                    Text("Lap \(l.lapNumber) · \(l.formattedTime)\(comp)\(pb)")
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(activeLap.map { "\(driver.id) Lap \($0)" } ?? "\(driver.id) Fastest")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(F1.muted)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(F1.background, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.35), lineWidth: 1))
+        }
+        .disabled(laps.isEmpty)
+    }
+
+    @ViewBuilder
+    private func stintRow(driver: GPDriver, color: Color, stints: [TyreStintInfo]) -> some View {
+        if !stints.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                NameDot(color: color, name: "\(driver.full) Tyre Stints")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(stints) { st in
+                            HStack(spacing: 5) {
+                                Text(st.compoundShort)
+                                    .font(.system(size: 9, weight: .black))
+                                    .foregroundStyle(st.compoundColor)
+                                    .frame(width: 18, height: 18)
+                                    .background(st.compoundColor.opacity(0.16), in: Circle())
+                                    .overlay(Circle().stroke(st.compoundColor, lineWidth: 1))
+                                Text("L\(st.lapStart)–\(st.lapEnd)")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                if let age = st.tyreAge {
+                                    Text("(\(age)L)")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(F1.muted)
+                                }
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(F1.background, in: Capsule())
+                            .overlay(Capsule().stroke(.white.opacity(0.08), lineWidth: 1))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Playback Helper
+
+    private func togglePlayback() {
+        if isPlayingPlayback {
+            stopPlayback()
+        } else {
+            isPlayingPlayback = true
+            playbackTask = Task {
+                while !Task.isCancelled && isPlayingPlayback {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled && isPlayingPlayback else { break }
+                    let next = scrub + 0.005
+                    scrub = next >= 1.0 ? 0.0 : next
+                }
+            }
+        }
+    }
+
+    private func stopPlayback() {
+        isPlayingPlayback = false
+        playbackTask?.cancel()
+        playbackTask = nil
     }
 
     private var metricTabs: some View {
@@ -269,7 +641,7 @@ struct FlowResultsView: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle("KEY MOMENTS")
                 Spacer()
-                Text("Tap for the tea ☕").font(.system(size: 11, weight: .semibold)).foregroundStyle(F1.muted)
+                Text("Telemetry breakdown").font(.system(size: 11, weight: .semibold)).foregroundStyle(F1.muted)
             }
             HStack(spacing: 10) {
                 ForEach(FlowMoment.allCases) { k in
@@ -283,7 +655,7 @@ struct FlowResultsView: View {
         switch k {
         case .straight: "Top speed\n\(Int(max(m.pa.top, m.pb.top))) km/h"
         case .turn11:   "Apex speed\n\(Int(max(m.pa.t11Apex, m.pb.t11Apex))) km/h"
-        case .turn12:   "Fastest\nacceleration"
+        case .turn12:   "Exit gain\n+\(Int(max(m.pa.gain, m.pb.gain))) km/h"
         }
     }
 
@@ -343,11 +715,12 @@ struct TraceStaticLayer: View, Equatable {
     @ViewBuilder
     private var zones: some View {
         if metric == .speed {
-            ForEach(0..<FlowMath.drs.count, id: \.self) { i in
-                let z = FlowMath.drs[i]
+            let drsSpans = m.drsZones
+            ForEach(0..<drsSpans.count, id: \.self) { i in
+                let z = drsSpans[i]
                 Rectangle()
                     .fill(LinearGradient(colors: [F1.green.opacity(0.16), .clear], startPoint: .top, endPoint: .bottom))
-                    .frame(width: g.x(z.1) - g.x(z.0), height: g.plotH)
+                    .frame(width: max(4, g.x(z.1) - g.x(z.0)), height: g.plotH)
                     .position(x: (g.x(z.0) + g.x(z.1)) / 2, y: g.top + g.plotH / 2)
                 Text("DRS").font(.system(size: 7, weight: .black)).foregroundStyle(F1.green.opacity(0.9))
                     .position(x: (g.x(z.0) + g.x(z.1)) / 2, y: g.top + 9)
@@ -369,6 +742,7 @@ struct TraceStaticLayer: View, Equatable {
 
     private func path(_ data: [Double], closed: Bool) -> Path {
         let n = data.count, r = metric.yRange
+        guard n > 1 else { return Path() }
         return Path { p in
             for i in 0..<n {
                 let pt = CGPoint(x: g.x(Double(i) / Double(n - 1)), y: g.y(data[i], r))
@@ -438,7 +812,7 @@ struct FlowTraceGraph: View {
 
         dot(m.colorB).position(x: sx, y: g.y(vb, r))
         dot(m.colorA).position(x: sx, y: g.y(va, r))
-        tooltip(dist: m.circuit.lengthM * scrub, a: va, b: vb).position(x: tx, y: 24)
+        tooltip(dist: m.circuitLengthM * scrub, a: va, b: vb).position(x: tx, y: 24)
     }
 
     private func dot(_ color: Color) -> some View {
@@ -605,18 +979,24 @@ struct StraightMomentView: View {
     private var lead: Int { m.pa.top >= m.pb.top ? 0 : 1 }
     private var diff: Double { abs(m.pa.top - m.pb.top) }
 
+    private var lapLabel: String {
+        let la = m.lapNumbers[0].map { "L\($0)" } ?? "Best"
+        let lb = m.lapNumbers[1].map { "L\($0)" } ?? "Best"
+        return "\(m.sessionTitle) · \(la) vs \(lb)"
+    }
+
     private var insightText: String {
         if diff < 0.5 {
-            return "Both drivers are nearly identical in top speed down the main straight with DRS open. Because neither car pulls away on pure straight-line speed, the battle moves to the braking marker at the end of the straight."
+            return "Both drivers are nearly identical in peak speed in this session. Because neither car pulls away on pure straight-line speed, lap time is decided in braking and corner exit."
         }
-        return "\(m.driver(lead).first) reaches \(Int(diff.rounded())) km/h higher top speed on the main straight. Full throttle and DRS reduce drag, letting \(m.driver(lead).last) build momentum before lifting and braking for Turn 1."
+        return "\(m.driver(lead).first) reaches \(Int(diff.rounded())) km/h higher peak speed (\(Int(m.profile(lead).top.rounded())) km/h). Lower drag and strong exit traction carry momentum along the straight."
     }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                MomentHeader(title: "Main Straight", subtitle: "Lap 24 · Speed Analysis", onBack: onBack)
-                MomentEyebrow(title: "Speed Showdown", desc: "Compare both drivers' speed on the main straight.")
+                MomentHeader(title: "Main Straight", subtitle: lapLabel, onBack: onBack)
+                MomentEyebrow(title: "Speed Showdown", desc: "Compare both drivers' peak speed from telemetry.")
                 HStack(spacing: 12) { speedCard(0); speedCard(1) }
                 stripCard
                 diffCard
@@ -665,7 +1045,7 @@ struct StraightMomentView: View {
                 Text("Selected section").foregroundStyle(F1.purple)
             }
             .font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
-            SlowMoNote(text: "Slow-mo race · gap exaggerated for clarity")
+            SlowMoNote(text: "Slow-mo visualization · \(m.dataStatus.rawValue.lowercased())")
         }
         .padding(16).flowCard()
     }
@@ -740,7 +1120,6 @@ struct TurnElevenView: View {
 
     private let t0 = 0.555, t1 = 0.675, tBrake = 0.581, tApex = 0.620, tExit = 0.647
 
-    // Precomputed once (previously rebuilt every animation frame)
     private let wa: [Double]
     private let wb: [Double]
     private let lo: Double
@@ -751,13 +1130,16 @@ struct TurnElevenView: View {
         self.m = m; self.onBack = onBack; self.onNext = onNext
         func win(_ i: Int) -> [Double] {
             let s = m.series(.speed, i)
-            return Array(s[Int(0.555 * Double(s.count - 1))...Int(0.675 * Double(s.count - 1))])
+            guard s.count > 4 else { return [0, 0] }
+            let loIdx = min(s.count - 1, max(0, Int(0.555 * Double(s.count - 1))))
+            let hiIdx = min(s.count - 1, max(loIdx, Int(0.675 * Double(s.count - 1))))
+            return Array(s[loIdx...hiIdx])
         }
         let a = win(0), b = win(1)
         wa = a; wb = b
         lo = min(a.min() ?? 0, b.min() ?? 0) - 12
         hi = max(a.max() ?? 1, b.max() ?? 1) + 8
-        means = [a.reduce(0, +) / Double(a.count), b.reduce(0, +) / Double(b.count)]
+        means = [a.reduce(0, +) / Double(max(a.count, 1)), b.reduce(0, +) / Double(max(b.count, 1))]
     }
 
     private func fr(_ t: Double) -> Double { (t - t0) / (t1 - t0) }
@@ -767,15 +1149,15 @@ struct TurnElevenView: View {
         let al = m.pa.t11Apex >= m.pb.t11Apex ? 0 : 1
         let L = m.driver(al).last
         if bl == al {
-            return "\(L) brakes slightly later and carries more speed into Turn 11 without missing the apex. Holding higher minimum speed at the middle of the corner lets him get back on throttle earlier for the exit."
+            return "\(L) carries more speed into the braking zone and maintains a higher minimum apex speed (\(Int(m.profile(al).t11Apex.rounded())) km/h) through the corner."
         }
-        return "\(m.driver(bl).last) carries more speed into the braking zone, while \(L) rotates the car cleanly to hold a higher minimum apex speed. That stronger mid-corner balance sets up better traction onto the next straight."
+        return "\(m.driver(bl).last) carries more speed into braking (\(Int(m.profile(bl).t11Brake.rounded())) km/h), while \(L) holds a higher minimum apex speed (\(Int(m.profile(al).t11Apex.rounded())) km/h)."
     }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                MomentHeader(title: "Turn 11", subtitle: "Minimum Speed", onBack: onBack)
+                MomentHeader(title: "Turn 11", subtitle: "Minimum Speed · \(m.sessionTitle)", onBack: onBack)
                 MomentEyebrow(title: "Corner Journey")
                 AnimClock(start: start, cycle: 7.0) { phase in
                     VStack(alignment: .leading, spacing: 12) { curveCard(phase); statRow(phase) }
@@ -788,7 +1170,7 @@ struct TurnElevenView: View {
     }
 
     private func curveCard(_ phase: Double) -> some View {
-        let maxMean = max(means[0], means[1])
+        let maxMean = max(means[0], means[1], 1)
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -838,7 +1220,7 @@ struct TurnElevenView: View {
             .frame(height: 150)
 
             DriverLegendRow(m: m)
-            SlowMoNote(text: "Slow-mo · gap exaggerated for clarity")
+            SlowMoNote(text: "Slow-mo · \(m.dataStatus.rawValue.lowercased())")
         }
         .padding(16)
         .flowCard(stroke: F1.purple.opacity(0.5))
@@ -846,8 +1228,9 @@ struct TurnElevenView: View {
 
     private func pos(_ arr: [Double], _ j: Int, _ w: CGFloat, _ h: CGFloat) -> CGPoint {
         let top: CGFloat = 26, bottom: CGFloat = 28
-        return CGPoint(x: w * CGFloat(j) / CGFloat(arr.count - 1),
-                       y: top + (h - top - bottom) * (1 - CGFloat((arr[j] - lo) / (hi - lo))))
+        let span = max(hi - lo, 1)
+        return CGPoint(x: w * CGFloat(j) / CGFloat(max(arr.count - 1, 1)),
+                       y: top + (h - top - bottom) * (1 - CGFloat((arr[j] - lo) / span)))
     }
 
     private func curvePath(_ arr: [Double], _ w: CGFloat, _ h: CGFloat) -> Path {
@@ -860,6 +1243,7 @@ struct TurnElevenView: View {
     }
 
     private func point(_ arr: [Double], _ f: Double, _ w: CGFloat, _ h: CGFloat) -> CGPoint {
+        guard arr.count > 1 else { return .zero }
         let fl = flowClamp(f) * Double(arr.count - 1)
         let j = min(Int(fl), arr.count - 2)
         let r = CGFloat(fl - Double(j))
@@ -894,7 +1278,6 @@ struct TurnTwelveView: View {
 
     private let fExit = 0.50, f50 = 0.76, f100 = 0.98
 
-    // Precomputed once
     private let segs: [(Double, Double)]
     private let cycle: Double
 
@@ -903,8 +1286,10 @@ struct TurnTwelveView: View {
 
         func raw(_ i: Int) -> (Double, Double) {
             let p = m.profile(i), slow = 1.6
-            return (50 / (((p.t12Exit + p.t12p50) / 2) / 3.6) * slow,
-                    50 / (((p.t12p50 + p.t12p100) / 2) / 3.6) * slow)
+            let v1 = max((p.t12Exit + p.t12p50) / 2, 20)
+            let v2 = max((p.t12p50 + p.t12p100) / 2, 20)
+            return (50 / (v1 / 3.6) * slow,
+                    50 / (v2 / 3.6) * slow)
         }
         let r0 = raw(0), r1 = raw(1)
         let minA = min(r0.0, r1.0), minB = min(r0.1, r1.1), k = 8.0
@@ -918,17 +1303,17 @@ struct TurnTwelveView: View {
     private var gainLead: Int { m.pa.gain >= m.pb.gain ? 0 : 1 }
 
     private var insightText: String {
-        let el = m.driver(exitLead).last, gl = m.driver(gainLead).last, other = m.driver(1 - gainLead).last
+        let el = m.driver(exitLead).last, gl = m.driver(gainLead).last
         if exitLead == gainLead {
-            return "\(el) crosses the Turn 12 exit kerb with higher speed and smoothly feeds in full throttle without wheelspin. That early traction carries extra speed all the way past the 100 m mark."
+            return "\(el) exits faster (\(Int(m.profile(exitLead).t12Exit.rounded())) km/h) and gains +\(Int(m.profile(gainLead).gain.rounded())) km/h over the next 100 m."
         }
-        return "\(el) carries slightly more speed right at the exit apex, while \(gl) gets on power earlier to accelerate harder over the first 100 m onto the following straight."
+        return "\(el) carries more exit speed (\(Int(m.profile(exitLead).t12Exit.rounded())) km/h), while \(gl) achieves the larger acceleration gain (+\(Int(m.profile(gainLead).gain.rounded())) km/h)."
     }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                MomentHeader(title: "Turn 12 Exit", subtitle: "Lap 24 · Acceleration Analysis", onBack: onBack)
+                MomentHeader(title: "Turn 12 Exit", subtitle: "Acceleration · \(m.sessionTitle)", onBack: onBack)
                 MomentEyebrow(title: "Acceleration Story")
                 AnimClock(start: start, cycle: cycle) { phase in
                     VStack(alignment: .leading, spacing: 12) { bendCard(phase); statRow(phase) }
@@ -955,15 +1340,15 @@ struct TurnTwelveView: View {
         let s = segs[i]
         if phase < 1.0 { return fExit * flowEase(phase) }
         let q = phase - 1.0
-        if q < s.0 { return fExit + (f50 - fExit) * (q / s.0) }
-        if q < s.0 + s.1 { return f50 + (f100 - f50) * ((q - s.0) / s.1) }
+        if q < s.0 { return fExit + (f50 - fExit) * (q / max(s.0, 0.01)) }
+        if q < s.0 + s.1 { return f50 + (f100 - f50) * ((q - s.0) / max(s.1, 0.01)) }
         return f100
     }
 
     private func bendCard(_ phase: Double) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Illustrative · not measured").font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
+                Text(m.dataStatus.rawValue).font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
                 Spacer()
                 ReplayButton { start = Date() }
             }
@@ -1002,7 +1387,7 @@ struct TurnTwelveView: View {
             .frame(height: 130)
 
             DriverLegendRow(m: m)
-            SlowMoNote(text: "Slow-mo · gap exaggerated for clarity")
+            SlowMoNote(text: "Slow-mo · \(m.dataStatus.rawValue.lowercased())")
         }
         .padding(16).flowCard()
     }
@@ -1057,71 +1442,3 @@ struct TurnTwelveView: View {
 #Preview {
     RootTabView()
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DriverSelectView: View {
+    @Bindable var model: TelemetryModel
     let circuit: GPCircuit
     @Binding var you: GPDriver?
     @Binding var rival: GPDriver?
@@ -11,33 +12,47 @@ struct DriverSelectView: View {
     @State private var teamFilter: String?
     @State private var appeared = false
 
+    private var activeRoster: [GPDriver] {
+        model.sessionDrivers.isEmpty ? GPDriver.roster : model.sessionDrivers
+    }
+
+    private var availableTeams: [String] {
+        Array(Set(activeRoster.map(\.team))).sorted()
+    }
+
     private var filtered: [GPDriver] {
-        GPDriver.roster.filter { d in
+        activeRoster.filter { d in
             (teamFilter == nil || d.team == teamFilter) &&
-            (query.isEmpty || d.full.localizedCaseInsensitiveContains(query) || d.team.localizedCaseInsensitiveContains(query))
+            (query.isEmpty || d.full.localizedCaseInsensitiveContains(query) || d.team.localizedCaseInsensitiveContains(query) || d.id.localizedCaseInsensitiveContains(query))
         }
     }
-    private var canCompare: Bool { you != nil && rival != nil }
+    private var canCompare: Bool { you != nil && rival != nil && you?.id != rival?.id }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
                 header.reveal(appeared, 0)
-                searchRow.reveal(appeared, 1)
-                slots.reveal(appeared, 2)
+                sessionStrip.reveal(appeared, 1)
+                searchRow.reveal(appeared, 2)
+                slots.reveal(appeared, 3)
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(Array(filtered.enumerated()), id: \.element.id) { i, d in
                         HButton(feedback: .impact(weight: .light), action: { tap(d) }) { driverCard(d) }
                             .buttonStyle(PressStyle())
-                            .reveal(appeared, i / 2 + 3)
+                            .reveal(appeared, i / 2 + 4)
                     }
                 }
             }
             .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 24)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { cta }
-        .onAppear { appeared = true }
+        .onAppear {
+            appeared = true
+            if model.availableSessions.isEmpty && !model.sessionsLoading {
+                model.loadSessionsForCurrentCircuit()
+            }
+        }
     }
 
     private var header: some View {
@@ -50,17 +65,85 @@ struct DriverSelectView: View {
             }.buttonStyle(.plain)
 
             Text("CHOOSE YOUR DRIVER").font(.system(size: 28, weight: .black)).foregroundStyle(.white)
-            Text("Pick your main character, then your rival. We'll pull the receipts 🧾")
+            Text("Select season, session, and two drivers to compare telemetry")
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
 
-            HStack(spacing: 6) {
-                Image(systemName: "mappin.and.ellipse").font(.system(size: 9, weight: .bold))
-                Text(circuit.name.uppercased()).font(.system(size: 9, weight: .black)).tracking(0.8)
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "mappin.and.ellipse").font(.system(size: 9, weight: .bold))
+                    Text(circuit.name.uppercased()).font(.system(size: 9, weight: .black)).tracking(0.8)
+                }
+                .foregroundStyle(circuit.tint)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(circuit.tint.opacity(0.14), in: Capsule())
+                .overlay(Capsule().stroke(circuit.tint.opacity(0.4), lineWidth: 1))
+
+                Spacer()
+
+                Menu {
+                    ForEach(model.supportedYears, id: \.self) { yr in
+                        Button("\(yr) Season") { model.setYear(yr) }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(String(model.selectedYear)).font(.system(size: 10, weight: .black, design: .monospaced))
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(F1.surface, in: Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 1))
+                }
             }
-            .foregroundStyle(circuit.tint)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(circuit.tint.opacity(0.14), in: Capsule())
-            .overlay(Capsule().stroke(circuit.tint.opacity(0.4), lineWidth: 1))
+        }
+    }
+
+    private var sessionStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.sessionsLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.mini).tint(F1.red)
+                    Text("Loading \(model.selectedYear) sessions...")
+                        .font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
+                }
+                .padding(.vertical, 4)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.availableSessions) { s in
+                            let selected = model.selectedSession?.id == s.id
+                            HButton(feedback: .selection, action: { model.selectSession(s) }) {
+                                HStack(spacing: 5) {
+                                    if s.isLiveAvailable {
+                                        Circle().fill(F1.green).frame(width: 6, height: 6)
+                                    }
+                                    Text(s.name)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(selected ? .white : F1.muted)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(selected ? F1.surfaceHi : F1.surface, in: Capsule())
+                                .overlay(Capsule().stroke(selected ? F1.red : .white.opacity(0.1), lineWidth: selected ? 1.3 : 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if let err = model.sessionsError {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(F1.yellow)
+                    Text(err).font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted).lineLimit(2)
+                    Spacer()
+                    Button("Retry") { model.loadSessionsForCurrentCircuit() }
+                        .font(.system(size: 10, weight: .bold)).foregroundStyle(F1.red)
+                }
+                .padding(8)
+                .background(F1.surface, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(F1.yellow.opacity(0.35), lineWidth: 1))
+            }
         }
     }
 
@@ -69,7 +152,7 @@ struct DriverSelectView: View {
             CapsuleSearchField(prompt: "Search drivers...", text: $query)
             Menu {
                 Button("All teams") { teamFilter = nil }
-                ForEach(GPDriver.teams, id: \.self) { t in Button(t) { teamFilter = t } }
+                ForEach(availableTeams, id: \.self) { t in Button(t) { teamFilter = t } }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "line.3.horizontal.decrease").font(.system(size: 12, weight: .bold))

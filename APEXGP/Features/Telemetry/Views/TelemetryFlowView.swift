@@ -8,20 +8,45 @@ struct TelemetryFlowView: View {
             Backdrop()
             switch model.step {
             case .circuit:
-                CircuitSelectView { model.circuit = $0; model.step = .drivers }.flowTransition()
+                CircuitSelectView { model.selectCircuit($0) }.flowTransition()
             case .drivers:
-                DriverSelectView(circuit: model.circuit, you: $model.you, rival: $model.rival,
-                                 onBack: { model.step = .circuit },
-                                 onCompare: { model.startCompare() }).flowTransition()
+                DriverSelectView(
+                    model: model,
+                    circuit: model.circuit,
+                    you: $model.you,
+                    rival: $model.rival,
+                    onBack: {
+                        model.cancelActiveLoads()
+                        model.step = .circuit
+                    },
+                    onCompare: { model.startCompare() }
+                ).flowTransition()
             case .versus:
-                if let m = model.matchup { VersusLoadingView(matchup: m) { model.step = .results }.flowTransition() }
+                if let m = model.matchup {
+                    VersusLoadingView(
+                        matchup: m,
+                        loadState: model.loadState,
+                        isLiveSession: model.selectedSession?.isLiveAvailable ?? false,
+                        onRetry: { model.retryCompare() },
+                        onBack: {
+                            model.cancelActiveLoads()
+                            model.step = .drivers
+                        },
+                        onDone: { model.step = .results }
+                    ).flowTransition()
+                }
             case .results:
                 if let m = model.matchup {
                     FlowResultsView(
+                        model: model,
                         m: m,
                         restoreToKeyMoments: $model.restoreToKeyMoments,
-                        onBack: { model.step = .drivers },
+                        onBack: {
+                            model.cancelActiveLoads()
+                            model.step = .drivers
+                        },
                         onMoment: {
+                            model.stopLivePolling()
                             model.restoreToKeyMoments = true
                             model.step = .moment($0)
                         }

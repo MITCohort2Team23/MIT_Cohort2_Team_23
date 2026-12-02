@@ -264,6 +264,19 @@ enum TryOnRaceEngine {
         }
     }
 
+    private static func monacoTargetSpeed(visualProgress: Double, spline: TrackSpline) -> Int {
+        let current = spline.sample(at: Float(visualProgress))
+        var highestAhead: Float = current.curvature
+        for offset in 1...8 {
+            let lookAhead = Float(visualProgress) + Float(offset) / 320.0
+            highestAhead = max(highestAhead, spline.sample(at: lookAhead).curvature)
+        }
+        let straightSpeed = 116.0 + Double(current.speedFactor) * 205.0
+        let brakeLimit = 178.0 - Double(highestAhead) * 118.0
+        let cornerLimit = 92.0 + 170.0 * Double(1.0 - min(1.0, highestAhead))
+        return Int(max(cornerLimit, min(straightSpeed, brakeLimit)).rounded())
+    }
+
     struct CarProgress {
         let lap: Int
         let lapFraction: Double
@@ -309,7 +322,8 @@ enum TryOnRaceEngine {
                 let visualS = Double(spline.visualArcProgress(fromLinearFraction: linFrac))
                 let pitBlend = flowClamp((visualS - 0.86) / 0.06)
                 let spdFactor = Double(spline.sample(at: Float(visualS)).speedFactor)
-                let speed = pitBlend > 0.1 ? Int(220 - pitBlend * 140) : Int((98 + spdFactor * 224).rounded())
+                let normalSpeed = Int((98 + spdFactor * 224).rounded())
+                let speed = pitBlend > 0.1 ? Int(220 - pitBlend * 140) : (circuit.id == "MON" ? monacoTargetSpeed(visualProgress: visualS, spline: spline) : normalSpeed)
                 return CarProgress(lap: lapNum, lapFraction: visualS, isInPit: pitBlend > 0.25, isInPitBox: false, hasChangedTyres: false, pitBlend: pitBlend, pitTimerRemaining: 0, speedKmh: speed)
             } else {
                 let pitElapsed = elapsedInLap - drivingDuration
@@ -340,7 +354,8 @@ enum TryOnRaceEngine {
             let pitBlend = exitingPitFromPrevLap ? max(0.0, 1.0 - visualS / 0.10) : 0.0
             let spdFactor = Double(spline.sample(at: Float(visualS)).speedFactor)
             let rawKmh = 98.0 + spdFactor * 224.0
-            let kmh = pitBlend > 0.15 ? Int((160.0 * pitBlend + rawKmh * (1.0 - pitBlend)).rounded()) : Int(rawKmh.rounded())
+            let realisticRaw = circuit.id == "MON" ? Double(monacoTargetSpeed(visualProgress: visualS, spline: spline)) : rawKmh
+            let kmh = pitBlend > 0.15 ? Int((160.0 * pitBlend + realisticRaw * (1.0 - pitBlend)).rounded()) : Int(realisticRaw.rounded())
             return CarProgress(lap: lapNum, lapFraction: visualS, isInPit: pitBlend > 0.25, isInPitBox: false, hasChangedTyres: false, pitBlend: pitBlend, pitTimerRemaining: 0, speedKmh: kmh)
         }
     }

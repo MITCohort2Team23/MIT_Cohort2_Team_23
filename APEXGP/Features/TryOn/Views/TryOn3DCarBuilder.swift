@@ -10,6 +10,7 @@ import RealityKit
 import SwiftUI
 import UIKit
 import simd
+import Observation
 
 // MARK: - Procedural 3D F1 Car Rig
 
@@ -17,9 +18,16 @@ final class CarRig {
     let root = Entity()
     private let chassisTiltNode = Entity()
     private var wheelSpinNodes: [Entity] = []
+    private var frontWheelSteerNodes: [Entity] = []
     private var sidewallRings: [ModelEntity] = []
     private var currentCompound: TyreCompound?
     private var wheelSpinAngle: Float = 0
+    private var previousYaw: Float = 0
+    private var smoothSteeringAngle: Float = 0
+    private var smoothRoll: Float = 0
+    private var smoothSuspension: Float = 0
+    private var hasPreviousPose = false
+    private var smoothRootPosition = SIMD3<Float>(0, 0, 0)
 
     init(primaryColor: UIColor, accentColor: UIColor, helmetColor: UIColor, initialCompound: TyreCompound) {
         root.addChild(chassisTiltNode)
@@ -169,7 +177,7 @@ final class CarRig {
 
         let alignAxle = simd_quatf(angle: .pi * 0.5, axis: SIMD3<Float>(0, 0, 1))
 
-        for cfg in configs {
+        for (index, cfg) in configs.enumerated() {
             let spinNode = Entity()
             spinNode.position = SIMD3<Float>(cfg.x, cfg.radius, cfg.z)
 
@@ -199,6 +207,18 @@ final class CarRig {
             root.addChild(spinNode)
             wheelSpinNodes.append(spinNode)
             sidewallRings.append(compoundRing)
+            if index < 2 {
+                let steeringNode = Entity()
+                steeringNode.position = spinNode.position
+                steeringNode.addChild(tire)
+                steeringNode.addChild(rim)
+                steeringNode.addChild(compoundRing)
+                spinNode.removeFromParent()
+                root.addChild(steeringNode)
+                wheelSpinNodes.removeLast()
+                wheelSpinNodes.append(steeringNode)
+                frontWheelSteerNodes.append(steeringNode)
+            }
         }
     }
 
@@ -219,25 +239,76 @@ final class CarRig {
     }
 
     func applyPose(position: SIMD3<Float>, yaw: Float, pitch: Float, speedKmh: Int, dt: Float) {
-        root.position = position
+        if hasPreviousPose {
+            smoothRootPosition = simd_mix(smoothRootPosition, position, SIMD3<Float>(repeating: min(1, dt * 12)))
+        } else {
+            smoothRootPosition = position
+        }
+        root.position = smoothRootPosition
         root.orientation = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
-        chassisTiltNode.orientation = simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
+
+        var yawDelta: Float = 0
+        if hasPreviousPose {
+            yawDelta = lerpAngleStatic(from: previousYaw, to: yaw, t: 1)
+        } else {
+            hasPreviousPose = true
+        }
+        previousYaw = yaw
+
+        let speedRatio = min(1, Float(speedKmh) / 320)
+        let targetSteering = max(-0.28, min(0.28, yawDelta * (0.30 + (1.0 - speedRatio) * 1.15) / max(0.016, dt)))
+        smoothSteeringAngle += (targetSteering - smoothSteeringAngle) * min(1, dt * 8)
+        let targetRoll = max(-0.045, min(0.045, -smoothSteeringAngle * speedRatio * 0.12))
+        smoothRoll += (targetRoll - smoothRoll) * min(1, dt * 6)
+
+        let speedHeave = abs(sin(wheelSpinAngle * 0.5)) * 0.012 * speedRatio
+        smoothSuspension += ((speedHeave + abs(smoothSteeringAngle) * 0.018) - smoothSuspension) * min(1, dt * 5)
+        chassisTiltNode.position = SIMD3<Float>(0, smoothSuspension, 0)
+        let pitchQuat = simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
+        let rollQuat = simd_quatf(angle: smoothRoll, axis: SIMD3<Float>(0, 0, 1))
+        chassisTiltNode.orientation = simd_mul(rollQuat, pitchQuat)
 
         // Rotate wheels proportionally to ground speed
-        let angularSpeed = Float(speedKmh) * 0.14
+        let angularSpeed = Float(speedKmh) * (1.0 / 0.66) * .pi / 180.0
         wheelSpinAngle = (wheelSpinAngle + angularSpeed * dt).truncatingRemainder(dividingBy: .pi * 2)
-        let spinQuat = simd_quatf(angle: wheelSpinAngle, axis: SIMD3<Float>(1, 0, 0))
-        for wheel in wheelSpinNodes {
-            wheel.orientation = spinQuat
+        let spinQuat = simd_quatf(angle: wheelSpinAngle, axis: SIMD3<Float>(0, 0, 1))
+        for (index, wheel) in wheelSpinNodes.enumerated() {
+            if index < frontWheelSteerNodes.count, wheel === frontWheelSteerNodes[index] {
+                let steeringQuat = simd_quatf(angle: smoothSteeringAngle, axis: SIMD3<Float>(0, 1, 0))
+                wheel.orientation = simd_mul(steeringQuat, spinQuat)
+            } else {
+                wheel.orientation = spinQuat
+            }
         }
+    }
+
+    private func lerpAngleStatic(from a: Float, to b: Float, t: Float) -> Float {
+        var diff = (b - a).truncatingRemainder(dividingBy: .pi * 2)
+        if diff > .pi { diff -= .pi * 2 }
+        if diff < -.pi { diff += .pi * 2 }
+        return diff * t
     }
 }
 
 // MARK: - RealityKit Scene & Camera Controller
 
 @MainActor
+@Observable
 final class RaceSceneController {
+    private(set) var debugCircuitID: String = "none"
+    private(set) var debugMonacoAttached: Bool = false
+    private(set) var debugStatus: String = "Scene not initialized"
+    private(set) var debugTrackEntityCount: Int = 0
+    private(set) var debugCameraPosition: SIMD3<Float> = .zero
+
+    init() {
+        print("[MONACO DEBUG] RaceSceneController.initialized bundle=\(Bundle.main.bundleURL.path)")
+        NSLog("[MONACO DEBUG] RaceSceneController.initialized bundle=%@", Bundle.main.bundleURL.path)
+    }
+
     private var spline: TrackSpline?
+    private var activeCircuitID: String?
+    private var sceneEntities: [Entity] = []
     private var latestState: RaceState?
     private var cameraMode: RaceCameraMode = .chase
 
@@ -264,34 +335,50 @@ final class RaceSceneController {
     private var latestMultiState: GridRivalsRaceState?
 
     func setupScene(in content: RealityViewCameraContent, circuit: Circuit, spline: TrackSpline, initialState: RaceState) {
+        debugCircuitID = circuit.id
+        debugStatus = "Initializing \(circuit.id)"
+        print("[MONACO DEBUG] setupScene called selectedID=\(circuit.id) name=\(circuit.name) MonacoLayout=\(circuit.id == "MON")")
+        NSLog("[MONACO DEBUG] setupScene id=%@ MonacoLayout=%@", circuit.id, circuit.id == "MON" ? "YES" : "NO")
+        print("[MONACO DEBUG] setupScene buildConfiguration=\(Bundle.main.appStoreReceiptURL?.path.contains("sandboxReceipt") == true ? "TEST" : "DEBUG") bundle=\(Bundle.main.bundleURL.path)")
+        if let activeCircuitID, activeCircuitID != circuit.id {
+            print("[APEX3D] Scene.rebuild previousCircuitID=\(activeCircuitID) selectedCircuitID=\(circuit.id)")
+        }
+        detachSceneEntities()
+        self.activeCircuitID = circuit.id
         self.spline = spline
         self.latestState = initialState
         self.hasInitializedCamera = false
 
         // Lighting: ambient hemisphere + warm directional sun
         let sun = DirectionalLight()
-        sun.light.intensity = 2400
+        sun.light.intensity = 2800
         sun.light.color = UIColor(white: 0.98, alpha: 1.0)
         sun.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(60, 110, 40), relativeTo: nil)
         content.add(sun)
+        sceneEntities.append(sun)
 
         let fillLight = DirectionalLight()
-        fillLight.light.intensity = 1050
+        fillLight.light.intensity = 950
         fillLight.light.color = UIColor(red: 0.75, green: 0.82, blue: 1.0, alpha: 1.0)
         fillLight.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(-70, 50, -60), relativeTo: nil)
         content.add(fillLight)
+        sceneEntities.append(fillLight)
 
         let rimLight = DirectionalLight()
         rimLight.light.intensity = 650
         rimLight.light.color = UIColor(red: 1.0, green: 0.90, blue: 0.82, alpha: 1.0)
         rimLight.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(0, 35, -95), relativeTo: nil)
         content.add(rimLight)
+        sceneEntities.append(rimLight)
 
         // Track environment
         let env = TryOn3DTrackBuilder.buildEnvironment(for: circuit, spline: spline)
         self.startLights = env.startLights
         self.pitCrew = env.pitCrew
         content.add(env.root)
+        sceneEntities.append(env.root)
+        print("[MONACO DEBUG] EntityAttachment circuitID=\(circuit.id) rootName=\(env.root.name) trackEntityCount=\(countEntities(env.root)) MonacoRoadEntityCount=\(env.monacoRoadEntityCount) GenericRoadEntityCount=\(env.genericRoadEntityCount)")
+        NSLog("[MONACO DEBUG] EntityAttachment id=%@ MonacoRoad=%ld GenericRoad=%ld", circuit.id, env.monacoRoadEntityCount, env.genericRoadEntityCount)
 
         // Player car (F1 Ferrari/Red livery)
         let you = CarRig(
@@ -302,6 +389,7 @@ final class RaceSceneController {
         )
         content.add(you.root)
         self.carYou = you
+        sceneEntities.append(you.root)
 
         // Bot car (Cyan/Teal dark carbon livery)
         let bot = CarRig(
@@ -312,15 +400,27 @@ final class RaceSceneController {
         )
         content.add(bot.root)
         self.carBot = bot
+        sceneEntities.append(bot.root)
 
         // Active PerspectiveCamera
         let cam = PerspectiveCamera()
-        cam.camera.fieldOfViewInDegrees = 54
+        cam.camera.fieldOfViewInDegrees = circuit.id == "MON" ? 62 : 54
         content.add(cam)
         self.cameraEntity = cam
+        sceneEntities.append(cam)
 
         // Place initial poses immediately
         applyFrame(dt: 0.016)
+
+        let finalEntityCount = countEntities(env.root) + 2 + 1
+        debugTrackEntityCount = finalEntityCount
+        debugCameraPosition = cam.position
+        debugMonacoAttached = circuit.id == "MON" && env.genericRoadEntityCount == 0 && env.monacoRoadEntityCount > 0 && env.root.name == "MonacoEnvironmentRoot"
+        debugStatus = "\(circuit.id) | Monaco attached: \(debugMonacoAttached)"
+        print("[MONACO DEBUG] SceneInitialized circuitID=\(circuit.id) MonacoAttached=\(debugMonacoAttached) totalEntityCount=\(finalEntityCount) monacoRoadEntityCount=\(env.monacoRoadEntityCount)")
+        NSLog("[MONACO DEBUG] SceneInitialized id=%@ Attached=%@ Entities=%ld", circuit.id, debugMonacoAttached ? "YES" : "NO", finalEntityCount)
+        print("[MONACO DEBUG] CameraPosition circuitID=\(circuit.id) position=\(cam.position) lookTarget=\(smoothLookTarget) fieldOfView=\(cam.camera.fieldOfViewInDegrees)")
+        print("[APEX3D] selectedID=\(circuit.id) builder=\(env.builderName) MonacoEnvironment=\(circuit.id == "MON") routePointCount=\(env.routePointCount) MonacoRoadEntityCount=\(env.monacoRoadEntityCount) GenericRoadEntityCount=\(env.genericRoadEntityCount) finalEntityCount=\(finalEntityCount) cameraPosition=\(cam.position) cameraLookTarget=\(smoothLookTarget)")
 
         // Subscribe to RealityKit per-frame updates for smooth 60fps camera & wheel motion
         updateSubscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
@@ -333,6 +433,22 @@ final class RaceSceneController {
         self.cameraMode = cameraMode
     }
 
+    func update(
+        in content: RealityViewCameraContent,
+        circuit: Circuit,
+        spline: TrackSpline,
+        state: RaceState,
+        cameraMode: RaceCameraMode
+    ) {
+        if activeCircuitID != circuit.id {
+            print("[APEX3D] Scene.updateCircuitChanged from=\(activeCircuitID ?? "none") to=\(circuit.id)")
+            setupScene(in: content, circuit: circuit, spline: spline, initialState: state)
+            return
+        }
+        self.latestState = state
+        self.cameraMode = cameraMode
+    }
+
     func setupMultiplayerScene(
         in content: RealityViewCameraContent,
         circuit: Circuit,
@@ -340,6 +456,8 @@ final class RaceSceneController {
         drivers: [GridRivalDriver],
         initialState: GridRivalsRaceState
     ) {
+        detachSceneEntities()
+        self.activeCircuitID = circuit.id
         self.spline = spline
         self.latestMultiState = initialState
         self.latestState = nil
@@ -349,13 +467,13 @@ final class RaceSceneController {
         self.prevMultiSpeeds = [:]
 
         let sun = DirectionalLight()
-        sun.light.intensity = 2400
+        sun.light.intensity = 2800
         sun.light.color = UIColor(white: 0.98, alpha: 1.0)
         sun.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(60, 110, 40), relativeTo: nil)
         content.add(sun)
 
         let fillLight = DirectionalLight()
-        fillLight.light.intensity = 1050
+        fillLight.light.intensity = 950
         fillLight.light.color = UIColor(red: 0.75, green: 0.82, blue: 1.0, alpha: 1.0)
         fillLight.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(-70, 50, -60), relativeTo: nil)
         content.add(fillLight)
@@ -381,14 +499,19 @@ final class RaceSceneController {
             )
             content.add(rig.root)
             multiCars[driver.id] = rig
+            sceneEntities.append(rig.root)
         }
 
         let cam = PerspectiveCamera()
-        cam.camera.fieldOfViewInDegrees = 54
+        cam.camera.fieldOfViewInDegrees = circuit.id == "MON" ? 62 : 54
         content.add(cam)
         self.cameraEntity = cam
+        sceneEntities.append(cam)
 
         applyMultiplayerFrame(dt: 0.016)
+
+        let finalEntityCount = countEntities(env.root) + multiCars.count + 1
+        print("[APEX3D] multiplayerSelectedID=\(circuit.id) builder=\(env.builderName) MonacoEnvironment=\(circuit.id == "MON") routePointCount=\(env.routePointCount) MonacoRoadEntityCount=\(env.monacoRoadEntityCount) GenericRoadEntityCount=\(env.genericRoadEntityCount) finalEntityCount=\(finalEntityCount) cameraPosition=\(cam.position)")
 
         updateSubscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
             self?.applyMultiplayerFrame(dt: min(0.05, Float(event.deltaTime)))
@@ -396,6 +519,23 @@ final class RaceSceneController {
     }
 
     func updateMultiplayer(state: GridRivalsRaceState, cameraMode: RaceCameraMode) {
+        self.latestMultiState = state
+        self.cameraMode = cameraMode
+    }
+
+    func updateMultiplayer(
+        in content: RealityViewCameraContent,
+        circuit: Circuit,
+        spline: TrackSpline,
+        drivers: [GridRivalDriver],
+        state: GridRivalsRaceState,
+        cameraMode: RaceCameraMode
+    ) {
+        if activeCircuitID != circuit.id {
+            print("[APEX3D] MultiplayerScene.updateCircuitChanged from=\(activeCircuitID ?? "none") to=\(circuit.id)")
+            setupMultiplayerScene(in: content, circuit: circuit, spline: spline, drivers: drivers, initialState: state)
+            return
+        }
         self.latestMultiState = state
         self.cameraMode = cameraMode
     }
@@ -459,6 +599,16 @@ final class RaceSceneController {
         let desiredCam: (pos: SIMD3<Float>, lookAt: SIMD3<Float>) = {
             switch cameraMode {
             case .chase:
+                if activeCircuitID == "MON" {
+                    let forward = SIMD3<Float>(sin(smoothUserYaw), 0, cos(smoothUserYaw))
+                    let speedRatio = min(1, Float(state.userSpeedKmh) / 320)
+                    let rearDistance = 7.8 + speedRatio * 2.0
+                    let lookDistance = 9.5 + speedRatio * 4.5
+                    let camHeight = 3.4 + speedRatio * 0.8
+                    let camPos = uPose.position - forward * rearDistance + SIMD3<Float>(0, camHeight, 0)
+                    let lookTarget = uPose.position + forward * lookDistance + SIMD3<Float>(0, 0.9, 0)
+                    return (camPos, lookTarget)
+                }
                 let forward = SIMD3<Float>(sin(smoothUserYaw), 0, cos(smoothUserYaw))
                 let camPos = uPose.position - forward * 10.5 + SIMD3<Float>(0, 4.6, 0)
                 let lookTarget = uPose.position + forward * 9.5 + SIMD3<Float>(0, 0.8, 0)
@@ -471,8 +621,8 @@ final class RaceSceneController {
                 return (nearestCam, uPose.position + SIMD3<Float>(0, 0.6, 0))
 
             case .top:
-                let height = spline.boundsRadius * 2.05
-                let camPos = spline.boundsCenter + SIMD3<Float>(0, height, spline.boundsRadius * 0.25)
+                let height = spline.boundsRadius * (activeCircuitID == "MON" ? 1.72 : 2.05)
+                let camPos = spline.boundsCenter + SIMD3<Float>(0, height, spline.boundsRadius * (activeCircuitID == "MON" ? 0.14 : 0.25))
                 return (camPos, spline.boundsCenter)
             }
         }()
@@ -481,6 +631,8 @@ final class RaceSceneController {
             smoothCameraPos = desiredCam.pos
             smoothLookTarget = desiredCam.lookAt
             hasInitializedCamera = true
+            print("[MONACO DEBUG] CameraPosition.Initialized circuitID=\(activeCircuitID ?? "none") position=\(smoothCameraPos) lookTarget=\(smoothLookTarget)")
+            NSLog("[MONACO DEBUG] CameraPosition.Initialized id=%@", activeCircuitID ?? "none")
         } else {
             let posRate: Float = cameraMode == .trackside ? 5.0 : 7.5
             let lookRate: Float = cameraMode == .trackside ? 9.0 : 10.0
@@ -556,6 +708,16 @@ final class RaceSceneController {
         let desiredCam: (pos: SIMD3<Float>, lookAt: SIMD3<Float>) = {
             switch cameraMode {
             case .chase:
+                if activeCircuitID == "MON" {
+                    let forward = SIMD3<Float>(sin(userYaw), 0, cos(userYaw))
+                    let speedRatio = min(1, Float(state.userCar?.speedKmh ?? 0) / 320)
+                    let rearDistance = 7.8 + speedRatio * 2.0
+                    let lookDistance = 9.5 + speedRatio * 4.5
+                    let camHeight = 3.4 + speedRatio * 0.8
+                    let camPos = focusPose.position - forward * rearDistance + SIMD3<Float>(0, camHeight, 0)
+                    let lookTarget = focusPose.position + forward * lookDistance + SIMD3<Float>(0, 0.9, 0)
+                    return (camPos, lookTarget)
+                }
                 let forward = SIMD3<Float>(sin(userYaw), 0, cos(userYaw))
                 let camPos = focusPose.position - forward * 10.5 + SIMD3<Float>(0, 4.6, 0)
                 let lookTarget = focusPose.position + forward * 9.5 + SIMD3<Float>(0, 0.8, 0)
@@ -568,8 +730,8 @@ final class RaceSceneController {
                 return (nearestCam, focusPose.position + SIMD3<Float>(0, 0.6, 0))
 
             case .top:
-                let height = spline.boundsRadius * 2.05
-                let camPos = spline.boundsCenter + SIMD3<Float>(0, height, spline.boundsRadius * 0.25)
+                let height = spline.boundsRadius * (activeCircuitID == "MON" ? 1.72 : 2.05)
+                let camPos = spline.boundsCenter + SIMD3<Float>(0, height, spline.boundsRadius * (activeCircuitID == "MON" ? 0.14 : 0.25))
                 return (camPos, spline.boundsCenter)
             }
         }()
@@ -593,5 +755,30 @@ final class RaceSceneController {
         if diff > .pi { diff -= .pi * 2 }
         if diff < -.pi { diff += .pi * 2 }
         return a + diff * t
+    }
+
+    private func detachSceneEntities() {
+        updateSubscription?.cancel()
+        updateSubscription = nil
+        for entity in sceneEntities {
+            entity.removeFromParent()
+        }
+        sceneEntities.removeAll()
+        carYou = nil
+        carBot = nil
+        cameraEntity = nil
+        pitCrew.removeAll()
+        startLights.removeAll()
+    }
+
+    private func countEntities(_ root: Entity) -> Int {
+        var count = 0
+        var stack = [root]
+        while !stack.isEmpty {
+            let entity = stack.removeLast()
+            count += 1
+            stack.append(contentsOf: entity.children)
+        }
+        return count
     }
 }

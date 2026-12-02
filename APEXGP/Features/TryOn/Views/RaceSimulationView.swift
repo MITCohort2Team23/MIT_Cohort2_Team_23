@@ -126,17 +126,43 @@ struct RaceSimulationView: View {
         VStack(spacing: 10) {
             ZStack(alignment: .topLeading) {
                 RealityView { content in
+                    print("[APEX3D] sceneMake circuitID=\(circuit.id) name=\(circuit.name)")
+                    print("[MONACO DEBUG] RaceSimulationView.initialized circuitID=\(circuit.id) name=\(circuit.name)")
+                    NSLog("[MONACO DEBUG] RaceSimulationView.initialized id=%@", circuit.id)
                     sceneController.setupScene(
                         in: content,
                         circuit: circuit,
                         spline: store.trackSpline,
                         initialState: state
                     )
-                } update: { _ in
-                    sceneController.update(state: store.raceState, cameraMode: store.cameraMode)
+                } update: { content in
+                    sceneController.update(
+                        in: content,
+                        circuit: circuit,
+                        spline: store.trackSpline,
+                        state: store.raceState,
+                        cameraMode: store.cameraMode
+                    )
                 }
+                .id("TryOn3D-\(circuit.id)")
                 .frame(height: 330)
                 .clipShape(RoundedRectangle(cornerRadius: 20))
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("MONACO DEBUG")
+                        .font(.system(size: 8, weight: .black))
+                        .foregroundStyle(.white)
+                    Text("ID \(sceneController.debugCircuitID)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    Text("Scene \(sceneController.debugMonacoAttached ? "ATTACHED" : sceneController.debugStatus)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    Text("Entities \(sceneController.debugTrackEntityCount)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                }
+                .foregroundStyle(.white)
+                .padding(8)
+                .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 8))
+                .offset(y: 54)
+                .padding(.leading, 12)
 
                 // Top-left live broadcast pill + legend
                 HStack {

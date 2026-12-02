@@ -45,7 +45,10 @@ struct CircuitSelectionView: View {
                     spacing: 10
                 ) {
                     ForEach(Array(filtered.enumerated()), id: \.element.id) { index, circuit in
-                        HButton(action: { store.selectCircuit(circuit) }) {
+                        HButton(action: {
+                            print("[MONACO DEBUG] CircuitSelection tapped id=\(circuit.id) name=\(circuit.name)")
+                            store.selectCircuit(circuit)
+                        }) {
                             TryOnCircuitCard(
                                 circuit: circuit,
                                 isSelected: store.selectedCircuit.id == circuit.id

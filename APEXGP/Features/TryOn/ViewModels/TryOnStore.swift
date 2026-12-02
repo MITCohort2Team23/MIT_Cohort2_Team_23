@@ -35,15 +35,24 @@ final class TryOnStore {
     private let reactionBestKey = "f1_tryon_reaction_best_ms_v1"
 
     init() {
-        let initialCircuit = Circuit.all[0]
+        let monacoDebug = ProcessInfo.processInfo.arguments.contains("-MonacoDebugRace")
+        let initialCircuit = monacoDebug ? (Circuit.all.first { $0.id == "MON" } ?? Circuit.all[0]) : Circuit.all[0]
         let initialStrategy = RaceStrategy.defaultStrategy(pitStops: 2, totalLaps: initialCircuit.totalLaps)
         self.selectedCircuit = initialCircuit
         self.trackSpline = TrackSpline.build(for: initialCircuit)
         self.strategy = initialStrategy
         self.raceState = RaceState.initial(circuit: initialCircuit, strategy: initialStrategy)
+        if monacoDebug {
+            print("[MONACO DEBUG] TryOnStore.launchDiagnostic selectedID=\(initialCircuit.id) name=\(initialCircuit.name)")
+        }
 
         let savedBest = UserDefaults.standard.integer(forKey: reactionBestKey)
         self.reactionBestMs = savedBest > 0 ? savedBest : nil
+        if monacoDebug {
+            print("[MONACO DEBUG] TryOnStore.launchDiagnostic racing=true selectedID=\(initialCircuit.id)")
+            step = .raceSimulation
+            startRace()
+        }
     }
 
     // MARK: - Navigation
@@ -68,11 +77,14 @@ final class TryOnStore {
     }
 
     func selectCircuit(_ circuit: Circuit) {
+        print("[MONACO DEBUG] TryOnStore.selectCircuit entered id=\(circuit.id) name=\(circuit.name)")
+        NSLog("[MONACO DEBUG] TryOnStore.selectCircuit id=%@ name=%@", circuit.id, circuit.name)
         selectedCircuit = circuit
         trackSpline = TrackSpline.build(for: circuit)
         strategy = RaceStrategy.defaultStrategy(pitStops: strategy.pitStopCount, totalLaps: circuit.totalLaps)
         raceResult = nil
         step = .strategySetup
+        print("[APEX3D] selectedCircuitID=\(circuit.id) name=\(circuit.name) splineBuilt=\(trackSpline.samples.count)")
     }
 
     // MARK: - Strategy Configuration
@@ -116,12 +128,14 @@ final class TryOnStore {
     // MARK: - Race Simulation Lifecycle
 
     func startRace() {
+        print("[MONACO DEBUG] TryOnStore.startRace selectedID=\(selectedCircuit.id) name=\(selectedCircuit.name) splineSamples=\(trackSpline.samples.count)")
+        NSLog("[MONACO DEBUG] TryOnStore.startRace id=%@ splineSamples=%ld", selectedCircuit.id, trackSpline.samples.count)
         stopSimulationLoop()
         raceResult = nil
         raceClockSeconds = 0
         userPitBonusSeconds = 0
         acknowledgedPitLaps = []
-        cameraMode = .chase
+        cameraMode = selectedCircuit.id == "MON" ? .top : .chase
 
         let botStrategy = selectedCircuit.defaultBotStrategy
         let simTimeline = TryOnRaceEngine.simulate(

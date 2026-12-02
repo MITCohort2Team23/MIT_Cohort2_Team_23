@@ -119,9 +119,17 @@ struct GridRivalsRaceView: View {
                         drivers: store.drivers,
                         initialState: state
                     )
-                } update: { _ in
-                    sceneController.updateMultiplayer(state: store.raceState, cameraMode: store.cameraMode)
+                } update: { content in
+                    sceneController.updateMultiplayer(
+                        in: content,
+                        circuit: circuit,
+                        spline: store.trackSpline,
+                        drivers: store.drivers,
+                        state: store.raceState,
+                        cameraMode: store.cameraMode
+                    )
                 }
+                .id("GridRivals3D-\(circuit.id)")
                 .frame(height: 320)
                 .clipShape(RoundedRectangle(cornerRadius: 20))
 

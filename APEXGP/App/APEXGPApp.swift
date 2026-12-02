@@ -43,6 +43,13 @@ struct RootTabView: View {
     /// Owned here so the TRY-ON simulator keeps its place when you switch tabs.
     @State private var tryOnStore = TryOnStore()
 
+    init() {
+        if ProcessInfo.processInfo.arguments.contains("-MonacoDebugRace") {
+            _tab = State(initialValue: .tryon)
+            print("[MONACO DEBUG] RootTabView.launchDiagnostic tab=tryon")
+        }
+    }
+
     var body: some View {
         ZStack {
             F1.background.ignoresSafeArea()

@@ -201,7 +201,7 @@ final class GridRivalsStore {
         stopSimulationLoop()
         classification = nil
         raceClockSeconds = 0
-        cameraMode = .chase
+        cameraMode = selectedCircuit.id == "MON" ? .top : .chase
 
         let simTimeline = GridRivalsEngine.simulate(circuit: selectedCircuit, drivers: drivers)
         timeline = simTimeline

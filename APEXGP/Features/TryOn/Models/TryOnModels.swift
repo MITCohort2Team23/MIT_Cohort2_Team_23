@@ -130,7 +130,7 @@ struct Circuit: Identifiable, Equatable {
                 weather: "Humid · Night", trackTempC: 31, tyreWearFactor: 1.15),
         Circuit(gpCircuit: .named("MIA"), totalLaps: 20, baseLapTime: 90.1, pitLossSeconds: 21.0,
                 weather: "Dry · Warm", trackTempC: 36, tyreWearFactor: 1.05),
-        Circuit(gpCircuit: .named("MON"), totalLaps: 24, baseLapTime: 73.5, pitLossSeconds: 19.5,
+        Circuit(gpCircuit: .named("MON"), totalLaps: 78, baseLapTime: 73.5, pitLossSeconds: 19.5,
                 weather: "Sunny · Coastal", trackTempC: 29, tyreWearFactor: 0.78),
         Circuit(gpCircuit: .named("IMO"), totalLaps: 20, baseLapTime: 77.8, pitLossSeconds: 25.0,
                 weather: "Clear · Mild", trackTempC: 25, tyreWearFactor: 0.96)

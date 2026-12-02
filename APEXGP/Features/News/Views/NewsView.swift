@@ -1,11 +1,19 @@
 import SwiftUI
 
+@MainActor
 struct NewsView: View {
     @State private var viewModel: NewsViewModel
     let onBack: () -> Void
 
-    init(initialArticle: NewsItem? = nil, onBack: @escaping () -> Void) {
-        self._viewModel = State(initialValue: NewsViewModel(initialArticle: initialArticle))
+    init(
+        viewModel: NewsViewModel,
+        initialArticle: NewsArticle? = nil,
+        onBack: @escaping () -> Void
+    ) {
+        if let initialArticle {
+            viewModel.selectedArticle = initialArticle
+        }
+        self._viewModel = State(initialValue: viewModel)
         self.onBack = onBack
     }
 
@@ -21,31 +29,64 @@ struct NewsView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                     categoryStrip
-
-                    if let featured = viewModel.featuredItem {
-                        featuredCard(featured)
-                    }
-
-                    if viewModel.listItems.isEmpty && viewModel.featuredItem == nil {
-                        emptyState
-                    } else {
-                        LazyVStack(spacing: 10) {
-                            ForEach(viewModel.listItems) { item in
-                                newsListCard(item)
-                            }
-                        }
-                    }
+                    content
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
                 .padding(.bottom, 28)
             }
+            .refreshable { await viewModel.refresh() }
         }
+        .task { await viewModel.loadIfNeeded() }
         .sheet(item: $viewModel.selectedArticle) { article in
-            NewsDetailSheet(item: article)
+            NewsDetailSheet(article: article)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(F1.background)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if viewModel.articles.isEmpty && viewModel.isLoading {
+            statusCard(
+                icon: "arrow.triangle.2.circlepath",
+                title: "Loading F1 news",
+                message: "Finding the latest stories from the paddock.",
+                showsProgress: true
+            )
+        } else if viewModel.articles.isEmpty, let errorMessage = viewModel.errorMessage {
+            errorCard(errorMessage)
+        } else if viewModel.articles.isEmpty {
+            statusCard(
+                icon: "newspaper",
+                title: "No F1 news yet",
+                message: "Pull down to check for the latest stories."
+            )
+        } else if viewModel.filteredArticles.isEmpty {
+            statusCard(
+                icon: "magnifyingglass",
+                title: "No matching articles",
+                message: "Try another category or clear your search."
+            )
+        } else {
+            if let errorMessage = viewModel.errorMessage {
+                inlineError(errorMessage)
+            }
+
+            if let featured = viewModel.featuredArticle {
+                NewsCardView(article: featured, isFeatured: true) {
+                    viewModel.selectedArticle = featured
+                }
+            }
+
+            LazyVStack(spacing: 10) {
+                ForEach(viewModel.listArticles) { article in
+                    NewsCardView(article: article) {
+                        viewModel.selectedArticle = article
+                    }
+                }
+            }
         }
     }
 
@@ -88,6 +129,10 @@ struct NewsView: View {
             Text("NEWS")
                 .font(.system(size: 32, weight: .black))
                 .foregroundStyle(.white)
+            Text("LIVE FROM THE PADDOCK")
+                .font(.system(size: 10, weight: .bold))
+                .tracking(2)
+                .foregroundStyle(F1.red)
         }
     }
 
@@ -108,14 +153,8 @@ struct NewsView: View {
                             .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
-                            .background(
-                                Capsule()
-                                    .fill(isSelected ? F1.red : F1.surface)
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(isSelected ? F1.red : .white.opacity(0.12), lineWidth: 1)
-                            )
+                            .background(Capsule().fill(isSelected ? F1.red : F1.surface))
+                            .overlay(Capsule().stroke(isSelected ? F1.red : .white.opacity(0.12), lineWidth: 1))
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -124,175 +163,142 @@ struct NewsView: View {
         }
     }
 
-    // MARK: - Featured Card
-
-    private func featuredCard(_ item: NewsItem) -> some View {
-        HButton(feedback: .impact(weight: .light)) {
-            viewModel.selectedArticle = item
-        } label: {
-            ZStack(alignment: .bottomLeading) {
-                NewsThumb(asset: item.asset, icon: item.icon, color: item.color)
-                    .frame(height: 196)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.45), .black.opacity(0.92)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        categoryBadge(text: item.source, color: item.color)
-                        Text("\(item.age) · Sample")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.72))
-                    }
-
-                    HStack(alignment: .bottom) {
-                        Text(item.title)
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(2)
-
-                        Spacer(minLength: 8)
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                }
-                .padding(14)
+    private func statusCard(
+        icon: String,
+        title: String,
+        message: String,
+        showsProgress: Bool = false
+    ) -> some View {
+        VStack(spacing: 9) {
+            if showsProgress {
+                ProgressView()
+                    .tint(F1.red)
+                    .padding(.bottom, 4)
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 27, weight: .semibold))
+                    .foregroundStyle(F1.muted)
             }
-            .frame(height: 196)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.12), lineWidth: 1))
-        }
-        .buttonStyle(PressStyle())
-    }
-
-    // MARK: - Horizontal Compact News Card
-
-    private func newsListCard(_ item: NewsItem) -> some View {
-        HButton(feedback: .impact(weight: .light)) {
-            viewModel.selectedArticle = item
-        } label: {
-            HStack(spacing: 12) {
-                NewsThumb(asset: item.asset, icon: item.icon, color: item.color)
-                    .frame(width: 78, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 7) {
-                        categoryBadge(text: item.source, color: item.color)
-                        Text("\(item.age) · Sample")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(F1.muted)
-                    }
-
-                    Text(item.title)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
-            }
-            .padding(11)
-            .flowCard(radius: 16)
-        }
-        .buttonStyle(PressStyle())
-    }
-
-    private func categoryBadge(text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color, in: Capsule())
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "newspaper")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(F1.muted)
-            Text("No matching articles")
+            Text(title)
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.white)
-            Text("Try another category or clear your search filter.")
+            Text(message)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(F1.muted)
+                .multilineTextAlignment(.center)
+            if !showsProgress, viewModel.errorMessage != nil {
+                Button("Retry") {
+                    Task { await viewModel.refresh() }
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(F1.red, in: Capsule())
+                .padding(.top, 3)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 42)
-        .flowCard(radius: 18)
+        .padding(.vertical, 38)
+        .padding(.horizontal, 20)
+        .background(F1.surface, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.08), lineWidth: 1))
     }
-}
 
-struct NewsThumb: View {
-    let asset: String
-    let icon: String
-    let color: Color
-
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [color.opacity(0.9), color.opacity(0.25), F1.surface],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Image(systemName: icon)
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(.white.opacity(0.9))
-            Image(asset)
-                .resizable()
-                .scaledToFill()
+    private func errorCard(_ message: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 27, weight: .semibold))
+                .foregroundStyle(F1.red)
+            Text("Couldn’t load live news")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(F1.muted)
+                .multilineTextAlignment(.center)
+            Button {
+                Task { await viewModel.refresh() }
+            } label: {
+                Label("Try Again", systemImage: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(F1.red, in: Capsule())
+            }
+            .padding(.top, 3)
         }
-        .clipped()
+        .frame(maxWidth: .infinity)
+        .padding(22)
+        .background(F1.surface, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func inlineError(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(F1.yellow)
+            Text(message)
+                .foregroundStyle(.white.opacity(0.8))
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Button {
+                Task { await viewModel.refresh() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .foregroundStyle(.white)
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .padding(12)
+        .background(F1.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
 private struct NewsDetailSheet: View {
-    let item: NewsItem
+    let article: NewsArticle
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
-                NewsThumb(asset: item.asset, icon: item.icon, color: item.color)
+                NewsArticleImage(article: article)
                     .frame(height: 190)
-                    .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 18))
 
                 HStack(spacing: 8) {
-                    Text(item.source)
+                    Text(article.sourceName)
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(item.color, in: Capsule())
-
-                    Text("\(item.age) · Sample Article")
+                        .background(F1.red, in: Capsule())
+                    Text(article.publishedLabel)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(F1.muted)
                 }
 
-                Text(item.title)
+                Text(article.title)
                     .font(.system(size: 22, weight: .black))
                     .foregroundStyle(.white)
 
-                Text(item.summary)
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .lineSpacing(5)
+                if let summary = article.summary {
+                    Text(summary)
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineSpacing(5)
+                }
+
+                if let url = article.articleURL {
+                    Link(destination: url) {
+                        Label("Read full story", systemImage: "arrow.up.right")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(F1.redGradient, in: Capsule())
+                    }
+                }
             }
             .padding(20)
         }

@@ -6,7 +6,8 @@ struct HomeView: View {
     @AppStorage("userName") private var userName = "Ameya"
     @State private var showSchedule = false
     @State private var showAllNews = false
-    @State private var selectedArticle: NewsItem?
+    @State private var selectedArticle: NewsArticle?
+    @State private var newsViewModel = NewsViewModel()
 
     /// Ordered favourite driver ids, persisted so the selection survives navigation and relaunches.
     /// New or removed favourites are written back as a comma-separated list.
@@ -19,9 +20,10 @@ struct HomeView: View {
         ZStack {
             Backdrop()
             if showAllNews {
-                NewsView(initialArticle: selectedArticle) {
+                NewsView(viewModel: newsViewModel, initialArticle: selectedArticle) {
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
                         selectedArticle = nil
+                        newsViewModel.selectedArticle = nil
                         showAllNews = false
                     }
                 }
@@ -43,6 +45,9 @@ struct HomeView: View {
         }
         .fullScreenCover(isPresented: $showSchedule) {
             ScheduleView()
+        }
+        .task {
+            await newsViewModel.loadIfNeeded()
         }
     }
 
@@ -321,7 +326,7 @@ struct HomeView: View {
     // MARK: news
 
     private var newsSection: some View {
-        let previewItems = Array(NewsItem.sampleFeed.prefix(3))
+        let previewItems = Array(newsViewModel.articles.prefix(3))
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 HStack(spacing: 8) {
@@ -346,39 +351,72 @@ struct HomeView: View {
                 .buttonStyle(.plain)
             }
 
-            VStack(spacing: 0) {
-                ForEach(Array(previewItems.enumerated()), id: \.element.id) { index, item in
-                    HButton(feedback: .impact(weight: .light)) {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
-                            selectedArticle = item
-                            showAllNews = true
-                        }
-                    } label: {
-                        newsRow(item)
+            if previewItems.isEmpty {
+                HStack(spacing: 10) {
+                    if newsViewModel.isLoading {
+                        ProgressView().tint(F1.red)
+                    } else {
+                        Image(systemName: newsViewModel.errorMessage == nil ? "newspaper" : "wifi.exclamationmark")
+                            .foregroundStyle(newsViewModel.errorMessage == nil ? F1.muted : F1.red)
                     }
-                    .buttonStyle(.plain)
-                    if index < previewItems.count - 1 {
-                        Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
-                            .padding(.leading, 90).padding(.trailing, 16)
+                    Text(newsViewModel.errorMessage ?? (newsViewModel.isLoading
+                        ? "Loading latest F1 news..."
+                        : "No new articles available."))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(F1.muted)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    if newsViewModel.errorMessage != nil {
+                        Button {
+                            Task { await newsViewModel.refresh() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(F1.red)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(16)
+                .background(F1.surface.opacity(0.9), in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.10), lineWidth: 1))
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(previewItems.enumerated()), id: \.element.id) { index, article in
+                        HButton(feedback: .impact(weight: .light)) {
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
+                                selectedArticle = article
+                                showAllNews = true
+                            }
+                        } label: {
+                            newsRow(article)
+                        }
+                        .buttonStyle(.plain)
+                        if index < previewItems.count - 1 {
+                            Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
+                                .padding(.leading, 90).padding(.trailing, 16)
+                        }
+                    }
+                }
+                .padding(.vertical, 8)
+                .background(F1.surface.opacity(0.9))
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .overlay { RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.10), lineWidth: 1) }
             }
-            .padding(.vertical, 8)
-            .background(F1.surface.opacity(0.9))
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .overlay { RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.10), lineWidth: 1) }
         }
     }
 
-    private func newsRow(_ item: NewsItem) -> some View {
+    private func newsRow(_ article: NewsArticle) -> some View {
         HStack(spacing: 12) {
-            NewsThumb(asset: item.asset, icon: item.icon, color: item.color)
+            NewsArticleImage(article: article)
                 .frame(width: 62, height: 52)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(item.source) · \(item.age) · Sample").font(.system(size: 10)).foregroundStyle(F1.muted)
-                Text(item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                Text("\(article.sourceName) · \(article.publishedLabel)")
+                    .font(.system(size: 10))
+                    .foregroundStyle(F1.muted)
+                Text(article.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                     .lineLimit(2).multilineTextAlignment(.leading)
             }
             Spacer(minLength: 0)

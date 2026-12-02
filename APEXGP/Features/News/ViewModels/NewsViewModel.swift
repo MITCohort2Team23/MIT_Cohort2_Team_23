@@ -1,47 +1,103 @@
 import Foundation
-import SwiftUI
+import Observation
 
 @Observable
+@MainActor
 final class NewsViewModel {
     var selectedCategory: NewsCategory = .all
     var searchQuery: String = ""
     var isSearchVisible: Bool = false
-    var selectedArticle: NewsItem?
+    var selectedArticle: NewsArticle?
+    private(set) var articles: [NewsArticle] = []
+    private(set) var isLoading = false
+    private(set) var errorMessage: String?
 
-    let allItems: [NewsItem]
+    @ObservationIgnored private let service: NewsService
+    @ObservationIgnored private var hasLoaded = false
 
-    init(items: [NewsItem] = NewsItem.sampleFeed, initialArticle: NewsItem? = nil) {
-        self.allItems = items
+    init(service: NewsService? = nil, initialArticle: NewsArticle? = nil) {
+        self.service = service ?? .shared
         self.selectedArticle = initialArticle
     }
 
-    var filteredItems: [NewsItem] {
-        let byCategory: [NewsItem]
-        if selectedCategory == .all {
-            byCategory = allItems
-        } else {
-            byCategory = allItems.filter { $0.category == selectedCategory }
-        }
-
+    var filteredArticles: [NewsArticle] {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return byCategory }
-        return byCategory.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmed)
-            || $0.source.localizedCaseInsensitiveContains(trimmed)
-            || $0.category.rawValue.localizedCaseInsensitiveContains(trimmed)
+        return articles.filter { article in
+            article.matches(category: selectedCategory)
+                && (trimmed.isEmpty
+                    || article.title.localizedCaseInsensitiveContains(trimmed)
+                    || (article.author?.localizedCaseInsensitiveContains(trimmed) ?? false)
+                    || (article.description?.localizedCaseInsensitiveContains(trimmed) ?? false))
         }
     }
 
-    /// Shows the top article of the active category as the featured hero card when not searching.
-    var featuredItem: NewsItem? {
+    var featuredArticle: NewsArticle? {
         guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
-        return filteredItems.first
+        return filteredArticles.first
     }
 
-    var listItems: [NewsItem] {
-        guard let featured = featuredItem else { return filteredItems }
-        return filteredItems.filter { $0.id != featured.id }
+    var listArticles: [NewsArticle] {
+        guard let featured = featuredArticle else { return filteredArticles }
+        return filteredArticles.filter { $0.id != featured.id }
+    }
+
+    func loadIfNeeded() async {
+        guard !hasLoaded else { return }
+        await load(forceRefresh: false)
+    }
+
+    func refresh() async {
+        await load(forceRefresh: true)
+    }
+
+    private func load(forceRefresh: Bool) async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let response = try await service.fetchArticles(forceRefresh: forceRefresh)
+            articles = Self.uniqueUsefulArticles(response)
+            hasLoaded = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func uniqueUsefulArticles(_ articles: [NewsArticle]) -> [NewsArticle] {
+        var seenIDs = Set<String>()
+        var seenURLs = Set<String>()
+
+        let uniqueArticles = articles.filter { article in
+            let title = article.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard title.count >= 8,
+                  title.rangeOfCharacter(from: .letters) != nil,
+                  !["news", "breaking news", "article", "untitled"].contains(title.lowercased()) else {
+                return false
+            }
+
+            guard seenIDs.insert(article.id).inserted else { return false }
+            if let canonicalURL = article.canonicalURL,
+               !seenURLs.insert(canonicalURL).inserted {
+                return false
+            }
+            return true
+        }
+
+        return uniqueArticles.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.publishedDate, rhs.element.publishedDate) {
+            case let (leftDate?, rightDate?) where leftDate != rightDate:
+                return leftDate > rightDate
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            default:
+                return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
     }
 }

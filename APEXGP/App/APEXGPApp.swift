@@ -6,8 +6,7 @@ import SwiftUI
 struct F1CompanionApp: App {
     var body: some Scene {
         WindowGroup {
-            RootTabView()
-                .preferredColorScheme(.dark)
+            AppRootView()
         }
     }
 }
@@ -35,6 +34,8 @@ enum AppTab: CaseIterable {
 }
 
 struct RootTabView: View {
+    var onSignOut: () -> Void = {}
+
     @State private var tab: AppTab = .home
     /// Owned here so the telemetry flow keeps its place when you switch tabs.
     @State private var telemetry = TelemetryModel()
@@ -43,16 +44,23 @@ struct RootTabView: View {
     /// Owned here so the TRY-ON simulator keeps its place when you switch tabs.
     @State private var tryOnStore = TryOnStore()
 
+    init(onSignOut: @escaping () -> Void = {}) {
+        self.onSignOut = onSignOut
+    }
+
     var body: some View {
         ZStack {
             F1.background.ignoresSafeArea()
 
             switch tab {
             case .home:
-                HomeView(onOpenTelemetry: {
-                    telemetry.open(DemoMatchup.shared)
-                    tab = .telemetry
-                })
+                HomeView(
+                    onOpenTelemetry: {
+                        telemetry.open(DemoMatchup.shared)
+                        tab = .telemetry
+                    },
+                    onSignOut: onSignOut
+                )
             case .telemetry:
                 TelemetryFlowView(model: telemetry)
             case .tryon:

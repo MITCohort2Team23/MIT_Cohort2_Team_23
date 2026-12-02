@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     var onOpenTelemetry: () -> Void = {}
+    var onSignOut: () -> Void = {}
 
     @AppStorage("userName") private var userName = "Ameya"
     @State private var showSchedule = false
@@ -12,6 +13,11 @@ struct HomeView: View {
     /// New or removed favourites are written back as a comma-separated list.
     @AppStorage("favouriteDriverIDs") private var favouriteDriverIDsRaw = "LEC,VER,NOR,HAM"
     @State private var selectedFavourite = 0
+
+    init(onOpenTelemetry: @escaping () -> Void = {}, onSignOut: @escaping () -> Void = {}) {
+        self.onOpenTelemetry = onOpenTelemetry
+        self.onSignOut = onSignOut
+    }
 
     private let race = RaceCalendar.next ?? RaceCalendar.all[0]
 
@@ -55,7 +61,16 @@ struct HomeView: View {
                 Text(userName).font(.system(size: 38, weight: .black)).foregroundStyle(.white)
             }
             Spacer()
-            ProfileAvatar(initial: String(userName.prefix(1)).uppercased(), asset: "Profile")
+            Menu {
+                Button(role: .destructive, action: onSignOut) {
+                    Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            } label: {
+                ProfileAvatar(initial: String(userName.prefix(1)).uppercased(), asset: "Profile")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Account")
+            .accessibilityHint("Opens account options")
         }
     }
 

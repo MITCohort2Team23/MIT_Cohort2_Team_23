@@ -113,7 +113,7 @@ struct GridRivalsRaceView: View {
             ZStack(alignment: .topLeading) {
                 RealityView { content in
                     sceneController.setupMultiplayerScene(
-                        in: content,
+                        in: &content,
                         circuit: circuit,
                         spline: store.trackSpline,
                         drivers: store.drivers,

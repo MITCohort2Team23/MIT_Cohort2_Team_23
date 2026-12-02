@@ -127,7 +127,7 @@ struct RaceSimulationView: View {
             ZStack(alignment: .topLeading) {
                 RealityView { content in
                     sceneController.setupScene(
-                        in: content,
+                        in: &content,
                         circuit: circuit,
                         spline: store.trackSpline,
                         initialState: state

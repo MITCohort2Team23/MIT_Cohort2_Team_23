@@ -298,6 +298,8 @@ struct Matchup: Equatable {
         ]
     }
 
+    var circuitData: CircuitData { CircuitData.matching(circuit) }
+
     func series(_ m: FlowMetric, _ i: Int) -> [Double] { cache[m]?[i] ?? [] }
     func color(_ i: Int) -> Color { i == 0 ? colorA : colorB }
     func driver(_ i: Int) -> GPDriver { i == 0 ? a : b }

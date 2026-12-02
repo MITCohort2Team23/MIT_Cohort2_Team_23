@@ -1138,17 +1138,10 @@ final class TelemetryManager {
     }
 
     private func circuitSearchTokens(for circuit: GPCircuit) -> [String] {
-        switch circuit.id {
-        case "AUS": return ["australia", "melbourne"]
-        case "CHN": return ["china", "shanghai"]
-        case "BHR": return ["bahrain", "sakhir"]
-        case "ITA": return ["italy", "monza"]
-        case "SGP": return ["singapore", "marina bay"]
-        case "MIA": return ["miami"]
-        case "MON": return ["monaco", "monte carlo"]
-        case "IMO": return ["imola", "emilia"]
-        default: return [circuit.name.lowercased(), circuit.place.lowercased()]
+        if circuit.id == "IMO" {
+            return ["imola", "emilia"]
         }
+        return CircuitData.matching(circuit).openF1SearchTokens
     }
 
     private func sessionCode(from name: String) -> String {

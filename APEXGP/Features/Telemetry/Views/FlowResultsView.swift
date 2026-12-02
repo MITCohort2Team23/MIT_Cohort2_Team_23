@@ -19,6 +19,7 @@ struct FlowResultsView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
                     header.reveal(appeared, 0)
+                    circuitStrip.reveal(appeared, 0)
                     statusBanner
                     driverComparison.reveal(appeared, 1)
                     traceCard.reveal(appeared, 2)
@@ -67,7 +68,7 @@ struct FlowResultsView: View {
 
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(m.circuit.name.uppercased())  •  \(m.sessionTitle.uppercased())")
+                    Text("\(m.circuitData.grandPrixName.uppercased())  •  \(m.sessionTitle.uppercased())")
                         .font(.system(size: 10, weight: .bold)).tracking(1.3)
                         .foregroundStyle(m.isLive ? F1.green : F1.red)
                         .lineLimit(1).minimumScaleFactor(0.7)
@@ -79,6 +80,43 @@ struct FlowResultsView: View {
                 sessionCodeBadge
             }
         }
+    }
+
+    private var circuitStrip: some View {
+        let c = m.circuitData
+        return HButton(feedback: .selection, action: {
+            model.openCircuitSelector(from: .results)
+        }) {
+            HStack(spacing: 12) {
+                CircuitSVGView(fileName: c.svgFileName)
+                    .frame(width: 52, height: 40)
+                    .padding(6)
+                    .background(F1.background, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.1), lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.fullName)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(c.locationLabel) · \(c.lengthFormatted) · \(c.turns) Turns")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(F1.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 24, height: 24)
+                    .background(.white.opacity(0.1), in: Circle())
+            }
+            .padding(10)
+            .flowCard(radius: 16)
+        }
+        .buttonStyle(PressStyle())
     }
 
     private var statusLabelPill: some View {

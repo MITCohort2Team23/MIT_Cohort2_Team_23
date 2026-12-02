@@ -63,7 +63,9 @@ enum TelemetryLoadState: Equatable {
 @Observable
 final class TelemetryModel {
     var step: TelemetryStep = .circuit
-    var circuit: GPCircuit = GPCircuit.all[0]
+    var selectedCircuitData: CircuitData = CircuitData.all[0]
+    var circuit: GPCircuit = CircuitData.all[0].gpCircuit
+    var circuitReturnStep: TelemetryStep?
     var you: GPDriver?
     var rival: GPDriver?
     var matchup: Matchup?
@@ -97,14 +99,34 @@ final class TelemetryModel {
 
     let supportedYears = [2026, 2025, 2024, 2023]
 
-    func selectCircuit(_ c: GPCircuit) {
+    func selectCircuit(_ data: CircuitData) {
         loadTask?.cancel()
         stopLivePolling()
-        circuit = c
+        selectedCircuitData = data
+        circuit = data.gpCircuit
+        circuitReturnStep = nil
         step = .drivers
         selectedLapA = nil
         selectedLapB = nil
         loadSessionsForCurrentCircuit()
+    }
+
+    func selectCircuit(_ c: GPCircuit) {
+        loadTask?.cancel()
+        stopLivePolling()
+        selectedCircuitData = CircuitData.matching(c)
+        circuit = c
+        circuitReturnStep = nil
+        step = .drivers
+        selectedLapA = nil
+        selectedLapB = nil
+        loadSessionsForCurrentCircuit()
+    }
+
+    func openCircuitSelector(from origin: TelemetryStep) {
+        cancelActiveLoads()
+        circuitReturnStep = origin
+        step = .circuit
     }
 
     func setYear(_ year: Int) {
@@ -253,7 +275,9 @@ final class TelemetryModel {
 
     /// Jump straight to a ready-made comparison (used by the Home shortcut).
     func open(_ m: Matchup) {
+        selectedCircuitData = CircuitData.matching(m.circuit)
         circuit = m.circuit
+        circuitReturnStep = nil
         you = m.a
         rival = m.b
         matchup = m

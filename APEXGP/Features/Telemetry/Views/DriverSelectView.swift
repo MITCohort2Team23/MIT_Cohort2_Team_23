@@ -68,17 +68,35 @@ struct DriverSelectView: View {
             Text("Select season, session, and two drivers to compare telemetry")
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
 
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "mappin.and.ellipse").font(.system(size: 9, weight: .bold))
-                    Text(circuit.name.uppercased()).font(.system(size: 9, weight: .black)).tracking(0.8)
-                }
-                .foregroundStyle(circuit.tint)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(circuit.tint.opacity(0.14), in: Capsule())
-                .overlay(Capsule().stroke(circuit.tint.opacity(0.4), lineWidth: 1))
+            let selectedCircuit = model.selectedCircuitData
+            HStack(spacing: 10) {
+                HButton(feedback: .selection, action: onBack) {
+                    HStack(spacing: 10) {
+                        CircuitSVGView(fileName: selectedCircuit.svgFileName)
+                            .frame(width: 40, height: 30)
+                            .padding(4)
+                            .background(F1.surfaceHi, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.1), lineWidth: 1))
 
-                Spacer()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(selectedCircuit.grandPrixName)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text("\(selectedCircuit.locationLabel) · \(selectedCircuit.lengthFormatted)")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(F1.muted)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(F1.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.12), lineWidth: 1))
+                }
+                .buttonStyle(PressStyle())
+
+                Spacer(minLength: 4)
 
                 Menu {
                     ForEach(model.supportedYears, id: \.self) { yr in
@@ -90,7 +108,7 @@ struct DriverSelectView: View {
                         Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
                     .background(F1.surface, in: Capsule())
                     .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 1))
                 }

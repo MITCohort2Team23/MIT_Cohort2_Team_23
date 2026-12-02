@@ -6,7 +6,22 @@
 //
 
 
+import Observation
 import SwiftUI
+
+/// Single source of truth for the active circuit across Telemetry and TryOn.
+@Observable
+final class SharedCircuitSelection {
+    var selectedCircuit: CircuitData
+
+    init(initialCircuit: CircuitData = CircuitData.all[0]) {
+        self.selectedCircuit = initialCircuit
+    }
+
+    func select(_ circuit: CircuitData) {
+        selectedCircuit = circuit
+    }
+}
 
 struct CircuitData: Identifiable, Hashable {
     let id: String

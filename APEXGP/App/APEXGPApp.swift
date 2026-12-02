@@ -36,12 +36,21 @@ enum AppTab: CaseIterable {
 
 struct RootTabView: View {
     @State private var tab: AppTab = .home
+    /// Single shared circuit selection across Telemetry and TryOn.
+    @State private var circuitSelection: SharedCircuitSelection
     /// Owned here so the telemetry flow keeps its place when you switch tabs.
-    @State private var telemetry = TelemetryModel()
+    @State private var telemetry: TelemetryModel
     /// Owned here so the standings prediction flow keeps its place when you switch tabs.
     @State private var standingsStore = StandingsPredictionStore()
     /// Owned here so the TRY-ON simulator keeps its place when you switch tabs.
-    @State private var tryOnStore = TryOnStore()
+    @State private var tryOnStore: TryOnStore
+
+    init() {
+        let sharedCircuit = SharedCircuitSelection()
+        _circuitSelection = State(initialValue: sharedCircuit)
+        _telemetry = State(initialValue: TelemetryModel(circuitSelection: sharedCircuit))
+        _tryOnStore = State(initialValue: TryOnStore(circuitSelection: sharedCircuit))
+    }
 
     var body: some View {
         ZStack {

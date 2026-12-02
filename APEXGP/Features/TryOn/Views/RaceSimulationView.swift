@@ -13,7 +13,7 @@ struct RaceSimulationView: View {
     @Bindable var store: TryOnStore
     @State private var sceneController = RaceSceneController()
 
-    private var circuit: Circuit { store.selectedCircuit }
+    private var circuit: CircuitData { store.selectedCircuit }
     private var state: RaceState { store.raceState }
 
     var body: some View {
@@ -22,7 +22,7 @@ struct RaceSimulationView: View {
                 topBar
 
                 ScreenTitle(
-                    eyebrow: "LIVE TELEMETRY · \(circuit.name.uppercased())",
+                    eyebrow: "LIVE TELEMETRY · \(circuit.grandPrixName.uppercased())",
                     title: "RACE SIMULATION",
                     subtitle: "\(circuit.weather) · Track \(circuit.trackTempC)°C"
                 )

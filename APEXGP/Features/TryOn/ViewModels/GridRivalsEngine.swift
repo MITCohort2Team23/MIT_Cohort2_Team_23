@@ -1,7 +1,7 @@
 import Foundation
 
 struct GridRivalsTimeline: Equatable {
-    let circuit: Circuit
+    let circuit: CircuitData
     let drivers: [GridRivalDriver]
     let lapTimesByDriver: [String: [Double]]
     let cumulativeByDriver: [String: [Double]]
@@ -35,7 +35,7 @@ enum GridRivalsEngine {
         }
     }
 
-    static func simulate(circuit: Circuit, drivers: [GridRivalDriver]) -> GridRivalsTimeline {
+    static func simulate(circuit: CircuitData, drivers: [GridRivalDriver]) -> GridRivalsTimeline {
         let baseSeed = circuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) }
         let fastestReaction = drivers.filter { !$0.didJumpStart }.compactMap(\.reactionMs).min() ?? 220
 

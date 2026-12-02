@@ -51,45 +51,17 @@ final class TrackSpline {
         self.warpedArcTable = warpedArcTable
     }
 
-    static func build(for circuit: Circuit) -> TrackSpline {
-        let pts = circuit.pts
-        let worldScaleX: Float = 210.0
-        let worldScaleZ: Float = 155.0
+    static func build(for circuit: CircuitData) -> TrackSpline {
+        let pts = SVGTrackGeometry.points(for: circuit.svgFileName)
+        let worldScale: Float = 320.0
 
-        // Center circuit around origin
-        let rawPoints: [SIMD3<Float>] = pts.map {
-            SIMD3<Float>((Float($0.x) - 0.5) * worldScaleX, 0, (Float($0.y) - 0.5) * worldScaleZ)
+        // Center circuit around origin while preserving exact SVG aspect ratio
+        let dense: [SIMD3<Float>] = pts.map {
+            SIMD3<Float>((Float($0.x) - 0.5) * worldScale, 0, (Float($0.y) - 0.5) * worldScale)
         }
+        let denseCount = dense.count
 
-        // Dense Catmull-Rom evaluation
-        let denseCount = 1200
-        let n = rawPoints.count
-        var dense: [SIMD3<Float>] = []
-        dense.reserveCapacity(denseCount)
-
-        for i in 0..<denseCount {
-            let u = Float(i) / Float(denseCount) * Float(n)
-            let seg = Int(floor(u)) % n
-            let t = u - floor(u)
-
-            let p0 = rawPoints[(seg - 1 + n) % n]
-            let p1 = rawPoints[seg]
-            let p2 = rawPoints[(seg + 1) % n]
-            let p3 = rawPoints[(seg + 2) % n]
-
-            let t2 = t * t
-            let t3 = t2 * t
-
-            let c0 = -0.5 * t3 + t2 - 0.5 * t
-            let c1 = 1.5 * t3 - 2.5 * t2 + 1.0
-            let c2 = -1.5 * t3 + 2.0 * t2 + 0.5 * t
-            let c3 = 0.5 * t3 - 0.5 * t2
-
-            let pos = p0 * c0 + p1 * c1 + p2 * c2 + p3 * c3
-            dense.append(pos)
-        }
-
-        // Compute arc length
+        // Compute arc length directly along the real SVG centerline
         var cumLen: [Float] = [0]
         cumLen.reserveCapacity(denseCount + 1)
         var running: Float = 0
@@ -102,7 +74,7 @@ final class TrackSpline {
         let totalLen = max(1, running)
 
         // Resample into N uniform arc-length positions
-        let sampleCount = 320
+        let sampleCount = 420
         var positions: [SIMD3<Float>] = []
         positions.reserveCapacity(sampleCount)
 
@@ -134,19 +106,24 @@ final class TrackSpline {
         var tangents = [SIMD3<Float>](repeating: SIMD3<Float>(1, 0, 0), count: sampleCount)
         var rights = [SIMD3<Float>](repeating: SIMD3<Float>(0, 0, 1), count: sampleCount)
 
+        func safeNormalize(_ v: SIMD3<Float>, fallback: SIMD3<Float>) -> SIMD3<Float> {
+            let len = simd_length(v)
+            return len > 1e-5 ? (v / len) : fallback
+        }
+
         for i in 0..<sampleCount {
             let prev = positions[(i - 2 + sampleCount) % sampleCount]
             let curr = positions[i]
             let next = positions[(i + 2) % sampleCount]
 
-            let tVec = simd_normalize(next - prev)
+            let tVec = safeNormalize(next - prev, fallback: SIMD3<Float>(1, 0, 0))
             tangents[i] = tVec
             // Right perpendicular in XZ plane oriented toward exterior
             let perp = SIMD3<Float>(-tVec.z * outwardSign, 0, tVec.x * outwardSign)
-            rights[i] = simd_normalize(perp)
+            rights[i] = safeNormalize(perp, fallback: SIMD3<Float>(0, 0, 1))
 
-            let v1 = simd_normalize(curr - prev)
-            let v2 = simd_normalize(next - curr)
+            let v1 = safeNormalize(curr - prev, fallback: tVec)
+            let v2 = safeNormalize(next - curr, fallback: tVec)
             let dotVal = min(1.0, max(-1.0, simd_dot(v1, v2)))
             let angle = acos(dotVal)
             rawCurvatures[i] = angle
@@ -281,7 +258,7 @@ final class TrackSpline {
 
 enum TryOn3DTrackBuilder {
 
-    static func buildEnvironment(for circuit: Circuit, spline: TrackSpline) -> (root: Entity, startLights: [ModelEntity], pitCrew: [Entity]) {
+    static func buildEnvironment(for circuit: CircuitData, spline: TrackSpline) -> (root: Entity, startLights: [ModelEntity], pitCrew: [Entity]) {
         let root = Entity()
 
         // 1. Grass surroundings terrain

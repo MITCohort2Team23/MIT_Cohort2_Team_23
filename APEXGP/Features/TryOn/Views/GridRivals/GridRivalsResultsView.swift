@@ -33,7 +33,7 @@ struct GridRivalsResultsView: View {
                 backTitle: "TRY-ON",
                 eyebrow: "APEX GP · MULTIPLAYER",
                 title: "Final Classification",
-                subtitle: "\(result.circuit.name) · \(result.circuit.totalLaps) laps · Simulated race result",
+                subtitle: "\(result.circuit.grandPrixName) · \(result.circuit.totalLaps) laps · Simulated race result",
                 winnerHeading: "RACE WINNER",
                 winnerTitle: "\(winner.driver.isUser ? "You take" : "\(winner.driver.name) takes") the flag.",
                 winnerSubtitle: "Total \(TryOnRaceEngine.formatRaceTime(winner.totalTime)) · Started P\(winner.startingPosition)",

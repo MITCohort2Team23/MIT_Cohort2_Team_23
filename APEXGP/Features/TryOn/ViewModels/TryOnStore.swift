@@ -10,10 +10,21 @@ import SwiftUI
 
 @Observable
 final class TryOnStore {
+    private let circuitSelection: SharedCircuitSelection
+
     var step: TryOnStep = .home
-    let circuits: [Circuit] = Circuit.all
-    var selectedCircuit: Circuit
-    var trackSpline: TrackSpline
+    let circuits: [CircuitData] = CircuitData.all
+    var selectedCircuit: CircuitData { circuitSelection.selectedCircuit }
+    private var cachedSplineCircuitID: String
+    private var cachedTrackSpline: TrackSpline
+    var trackSpline: TrackSpline {
+        if cachedSplineCircuitID != selectedCircuit.id {
+            let built = TrackSpline.build(for: selectedCircuit)
+            cachedSplineCircuitID = selectedCircuit.id
+            cachedTrackSpline = built
+        }
+        return cachedTrackSpline
+    }
     var strategy: RaceStrategy
     var raceState: RaceState
     var raceResult: RaceResult?
@@ -23,7 +34,7 @@ final class TryOnStore {
     var reactionBestMs: Int?
 
     // Grid Rivals multiplayer coordinator
-    var gridRivalsStore = GridRivalsStore()
+    var gridRivalsStore: GridRivalsStore
 
     // Active race simulation state
     private var timeline: SimulatedTimeline?
@@ -34,13 +45,15 @@ final class TryOnStore {
 
     private let reactionBestKey = "f1_tryon_reaction_best_ms_v1"
 
-    init() {
-        let initialCircuit = Circuit.all[0]
+    init(circuitSelection: SharedCircuitSelection = SharedCircuitSelection()) {
+        self.circuitSelection = circuitSelection
+        let initialCircuit = circuitSelection.selectedCircuit
         let initialStrategy = RaceStrategy.defaultStrategy(pitStops: 2, totalLaps: initialCircuit.totalLaps)
-        self.selectedCircuit = initialCircuit
-        self.trackSpline = TrackSpline.build(for: initialCircuit)
+        self.cachedSplineCircuitID = initialCircuit.id
+        self.cachedTrackSpline = TrackSpline.build(for: initialCircuit)
         self.strategy = initialStrategy
         self.raceState = RaceState.initial(circuit: initialCircuit, strategy: initialStrategy)
+        self.gridRivalsStore = GridRivalsStore(circuitSelection: circuitSelection)
 
         let savedBest = UserDefaults.standard.integer(forKey: reactionBestKey)
         self.reactionBestMs = savedBest > 0 ? savedBest : nil
@@ -67,9 +80,10 @@ final class TryOnStore {
         step = .reactionRush
     }
 
-    func selectCircuit(_ circuit: Circuit) {
-        selectedCircuit = circuit
-        trackSpline = TrackSpline.build(for: circuit)
+    func selectCircuit(_ circuit: CircuitData) {
+        circuitSelection.select(circuit)
+        cachedSplineCircuitID = circuit.id
+        cachedTrackSpline = TrackSpline.build(for: circuit)
         strategy = RaceStrategy.defaultStrategy(pitStops: strategy.pitStopCount, totalLaps: circuit.totalLaps)
         raceResult = nil
         step = .strategySetup
@@ -122,6 +136,14 @@ final class TryOnStore {
         userPitBonusSeconds = 0
         acknowledgedPitLaps = []
         cameraMode = .chase
+
+        if strategy.pitLaps.contains(where: { $0 >= selectedCircuit.totalLaps }) {
+            strategy = RaceStrategy(
+                pitStopCount: strategy.pitStopCount,
+                pitLaps: RaceStrategy.evenPitLaps(count: strategy.pitStopCount, totalLaps: selectedCircuit.totalLaps),
+                stintCompounds: strategy.stintCompounds
+            )
+        }
 
         let botStrategy = selectedCircuit.defaultBotStrategy
         let simTimeline = TryOnRaceEngine.simulate(

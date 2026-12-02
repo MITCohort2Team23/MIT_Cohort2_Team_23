@@ -33,7 +33,7 @@ struct GridRivalDriver: Identifiable, Equatable {
         return "\(codes) · \(stopLabel)"
     }
 
-    static func defaultRoster(playerCount: Int, circuit: Circuit) -> [GridRivalDriver] {
+    static func defaultRoster(playerCount: Int, circuit: CircuitData) -> [GridRivalDriver] {
         let totalLaps = circuit.totalLaps
         let mid = max(2, Int((Double(totalLaps) * 0.45).rounded()))
         let p1 = max(2, Int((Double(totalLaps) * 0.30).rounded()))
@@ -153,7 +153,7 @@ struct GridRivalsDriverResult: Identifiable, Equatable {
 }
 
 struct GridRivalsClassification: Equatable {
-    let circuit: Circuit
+    let circuit: CircuitData
     let standings: [GridRivalsDriverResult]
     let winner: GridRivalsDriverResult?
     let insightSummary: String

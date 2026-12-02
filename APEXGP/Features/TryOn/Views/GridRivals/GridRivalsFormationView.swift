@@ -4,7 +4,7 @@ struct GridRivalsFormationView: View {
     @Bindable var store: GridRivalsStore
     @State private var appeared = false
 
-    private var circuit: Circuit { store.selectedCircuit }
+    private var circuit: CircuitData { store.selectedCircuit }
     private var readyCount: Int { store.drivers.filter(\.isReady).count }
 
     var body: some View {
@@ -19,7 +19,7 @@ struct GridRivalsFormationView: View {
                     Text("THE GRID IS FORMING.")
                         .font(.system(size: 28, weight: .black))
                         .foregroundStyle(.white)
-                    Text("\(circuit.name) · \(circuit.totalLaps) laps · \(store.drivers.count) players required")
+                    Text("\(circuit.grandPrixName) · \(circuit.totalLaps) laps · \(store.drivers.count) players required")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(F1.muted)
                 }

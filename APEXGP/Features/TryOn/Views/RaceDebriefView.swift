@@ -44,7 +44,7 @@ struct RaceDebriefView: View {
                 backTitle: "Strategy Lab",
                 eyebrow: "TRY-ON · STRATEGY LAB",
                 title: "Final Classification",
-                subtitle: "\(result.circuit.name) · \(result.circuit.totalLaps) laps · Simulated strategy result",
+                subtitle: "\(result.circuit.grandPrixName) · \(result.circuit.totalLaps) laps · Simulated strategy result",
                 winnerHeading: "BEST-PERFORMING STRATEGY",
                 winnerTitle: userWon ? "You win on strategy." : "\(Driver.bot.name) takes the flag.",
                 winnerSubtitle: "Total \(TryOnRaceEngine.formatRaceTime(winnerTime)) · Delta \(TryOnRaceEngine.formatDelta(result.timeDelta))",

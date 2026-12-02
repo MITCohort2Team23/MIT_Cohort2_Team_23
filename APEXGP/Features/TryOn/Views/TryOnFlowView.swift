@@ -17,7 +17,14 @@ struct TryOnFlowView: View {
             case .home:
                 TryOnHomeView(store: store).flowTransition()
             case .circuitSelect:
-                CircuitSelectionView(store: store).flowTransition()
+                SelectCircuitView(
+                    circuits: store.circuits,
+                    initialSelectionID: store.selectedCircuit.id,
+                    eyebrow: "TRY-ON · CIRCUIT",
+                    backTitle: "TRY-ON",
+                    onBack: { store.backToHome() },
+                    onSelect: { store.selectCircuit($0) }
+                ).flowTransition()
             case .strategySetup:
                 StrategySetupView(store: store).flowTransition()
             case .raceSimulation:

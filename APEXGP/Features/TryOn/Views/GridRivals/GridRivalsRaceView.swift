@@ -5,7 +5,7 @@ struct GridRivalsRaceView: View {
     @Bindable var store: GridRivalsStore
     @State private var sceneController = RaceSceneController()
 
-    private var circuit: Circuit { store.selectedCircuit }
+    private var circuit: CircuitData { store.selectedCircuit }
     private var state: GridRivalsRaceState { store.raceState }
 
     var body: some View {
@@ -131,7 +131,7 @@ struct GridRivalsRaceView: View {
                             .fill(F1.red)
                             .frame(width: 6, height: 6)
                             .pulse()
-                        Text("\(circuit.name.uppercased()) · 3D LIVE")
+                        Text("\(circuit.grandPrixName.uppercased()) · 3D LIVE")
                             .font(.system(size: 9, weight: .black))
                             .tracking(1.1)
                             .foregroundStyle(.white)

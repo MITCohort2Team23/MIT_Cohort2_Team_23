@@ -263,7 +263,7 @@ final class RaceSceneController {
     private var prevMultiSpeeds: [String: Int] = [:]
     private var latestMultiState: GridRivalsRaceState?
 
-    func setupScene(in content: RealityViewCameraContent, circuit: Circuit, spline: TrackSpline, initialState: RaceState) {
+    func setupScene(in content: RealityViewCameraContent, circuit: CircuitData, spline: TrackSpline, initialState: RaceState) {
         self.spline = spline
         self.latestState = initialState
         self.hasInitializedCamera = false
@@ -335,7 +335,7 @@ final class RaceSceneController {
 
     func setupMultiplayerScene(
         in content: RealityViewCameraContent,
-        circuit: Circuit,
+        circuit: CircuitData,
         spline: TrackSpline,
         drivers: [GridRivalDriver],
         initialState: GridRivalsRaceState

@@ -62,9 +62,11 @@ enum TelemetryLoadState: Equatable {
 /// Lives in RootTabView so switching tabs never loses your place.
 @Observable
 final class TelemetryModel {
+    private let circuitSelection: SharedCircuitSelection
+
     var step: TelemetryStep = .circuit
-    var selectedCircuitData: CircuitData = CircuitData.all[0]
-    var circuit: GPCircuit = CircuitData.all[0].gpCircuit
+    var selectedCircuitData: CircuitData { circuitSelection.selectedCircuit }
+    var circuit: GPCircuit
     var circuitReturnStep: TelemetryStep?
     var you: GPDriver?
     var rival: GPDriver?
@@ -99,10 +101,15 @@ final class TelemetryModel {
 
     let supportedYears = [2026, 2025, 2024, 2023]
 
+    init(circuitSelection: SharedCircuitSelection = SharedCircuitSelection()) {
+        self.circuitSelection = circuitSelection
+        self.circuit = circuitSelection.selectedCircuit.gpCircuit
+    }
+
     func selectCircuit(_ data: CircuitData) {
         loadTask?.cancel()
         stopLivePolling()
-        selectedCircuitData = data
+        circuitSelection.select(data)
         circuit = data.gpCircuit
         circuitReturnStep = nil
         step = .drivers
@@ -114,7 +121,7 @@ final class TelemetryModel {
     func selectCircuit(_ c: GPCircuit) {
         loadTask?.cancel()
         stopLivePolling()
-        selectedCircuitData = CircuitData.matching(c)
+        circuitSelection.select(CircuitData.matching(c))
         circuit = c
         circuitReturnStep = nil
         step = .drivers
@@ -275,7 +282,7 @@ final class TelemetryModel {
 
     /// Jump straight to a ready-made comparison (used by the Home shortcut).
     func open(_ m: Matchup) {
-        selectedCircuitData = CircuitData.matching(m.circuit)
+        circuitSelection.select(CircuitData.matching(m.circuit))
         circuit = m.circuit
         circuitReturnStep = nil
         you = m.a

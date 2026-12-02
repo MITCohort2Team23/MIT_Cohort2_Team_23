@@ -10,7 +10,14 @@ struct GridRivalsFlowView: View {
             case .roomSetup:
                 GridRivalsView(tryOnStore: tryOnStore, store: store).flowTransition()
             case .circuitSelect:
-                GridRivalsCircuitSelectView(store: store).flowTransition()
+                SelectCircuitView(
+                    initialSelectionID: store.selectedCircuit.id,
+                    eyebrow: "GRID RIVALS · STEP 1",
+                    subtitle: "Choose the track for your \(store.playerCount)-player multiplayer race",
+                    backTitle: "Room Lobby",
+                    onBack: { store.resetToRoomSetup() },
+                    onSelect: { store.selectCircuitAndProceed($0) }
+                ).flowTransition()
             case .strategySetup:
                 GridRivalsStrategyView(store: store).flowTransition()
             case .gridFormation:
@@ -72,7 +79,7 @@ struct GridRivalsView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle("CREATE A ROOM")
 
-            Text("Selected Circuit: \(store.selectedCircuit.name)")
+            Text("Selected Circuit: \(store.selectedCircuit.grandPrixName)")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(F1.muted)
 

@@ -50,18 +50,11 @@ struct TryOnHomeView: View {
                     endPoint: .bottomLeading
                 )
 
-                CircuitShape(pts: circuit.pts)
-                    .stroke(.white.opacity(0.10), style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
-                    .frame(width: 170, height: 120)
+                CircuitSVGView(fileName: circuit.svgFileName)
+                    .frame(width: 150, height: 110)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(16)
-
-                CircuitShape(pts: circuit.pts)
-                    .stroke(F1.red.opacity(0.85), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                    .shadow(color: F1.red.opacity(0.7), radius: 6)
-                    .frame(width: 170, height: 120)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(16)
+                    .opacity(0.85)
 
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -105,7 +98,7 @@ struct TryOnHomeView: View {
                         Text(circuit.flag)
                             .font(.system(size: 16))
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(circuit.name)
+                            Text(circuit.grandPrixName)
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)

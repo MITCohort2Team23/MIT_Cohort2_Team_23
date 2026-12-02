@@ -4,7 +4,7 @@ struct GridRivalsStrategyView: View {
     @Bindable var store: GridRivalsStore
     @State private var appeared = false
 
-    private var circuit: Circuit { store.selectedCircuit }
+    private var circuit: CircuitData { store.selectedCircuit }
     private var stints: [StintPlan] { store.userStrategy.stints(totalLaps: circuit.totalLaps) }
 
     var body: some View {
@@ -18,7 +18,7 @@ struct GridRivalsStrategyView: View {
                 ScreenTitle(
                     eyebrow: "GRID RIVALS · PRIVATE STRATEGY",
                     title: "RACE SETUP",
-                    subtitle: "Configure pit stops and tyre compounds for \(circuit.name)"
+                    subtitle: "Configure pit stops and tyre compounds for \(circuit.grandPrixName)"
                 )
                 .reveal(appeared, 0)
 
@@ -52,9 +52,8 @@ struct GridRivalsStrategyView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(circuit.tint.opacity(0.16))
-                CircuitShape(pts: circuit.pts)
-                    .stroke(F1.red, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .padding(10)
+                CircuitSVGView(fileName: circuit.svgFileName)
+                    .padding(8)
             }
             .frame(width: 78, height: 78)
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.10), lineWidth: 1))
@@ -62,7 +61,7 @@ struct GridRivalsStrategyView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(circuit.flag)
-                    Text(circuit.name)
+                    Text(circuit.grandPrixName)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)

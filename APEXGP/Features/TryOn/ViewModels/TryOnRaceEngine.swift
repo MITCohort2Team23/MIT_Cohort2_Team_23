@@ -8,7 +8,7 @@
 import Foundation
 
 struct SimulatedTimeline: Equatable {
-    let circuit: Circuit
+    let circuit: CircuitData
     let userStrategy: RaceStrategy
     let botStrategy: RaceStrategy
     let userLapTimes: [Double]
@@ -22,7 +22,7 @@ struct SimulatedTimeline: Equatable {
 enum TryOnRaceEngine {
 
     /// Builds a deterministic, reproducible timeline for both YOU and the BOT.
-    static func simulate(circuit: Circuit, userStrategy: RaceStrategy, botStrategy: RaceStrategy) -> SimulatedTimeline {
+    static func simulate(circuit: CircuitData, userStrategy: RaceStrategy, botStrategy: RaceStrategy) -> SimulatedTimeline {
         let userSeed = circuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } + 17
         let botSeed = userSeed + 53
 
@@ -49,7 +49,7 @@ enum TryOnRaceEngine {
     }
 
     static func computeLapTimes(
-        circuit: Circuit,
+        circuit: CircuitData,
         strategy: RaceStrategy,
         seed: Int,
         paceOffset: Double
@@ -279,7 +279,7 @@ enum TryOnRaceEngine {
         at clock: Double,
         cumulative: [Double],
         pitLaps: [Int],
-        circuit: Circuit,
+        circuit: CircuitData,
         spline: TrackSpline
     ) -> CarProgress {
         let totalLaps = cumulative.count - 1

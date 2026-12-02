@@ -84,7 +84,7 @@ struct GridRivalsReactionView: View {
 
     private var reactionGantryStage: some View {
         VStack(spacing: 26) {
-            Text(store.selectedCircuit.name.uppercased())
+            Text(store.selectedCircuit.grandPrixName.uppercased())
                 .font(.system(size: 11, weight: .black))
                 .tracking(2.2)
                 .foregroundStyle(F1.muted)

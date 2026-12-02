@@ -3,12 +3,23 @@ import SwiftUI
 
 @Observable
 final class GridRivalsStore {
+    private let circuitSelection: SharedCircuitSelection
+
     var step: GridRivalsStep = .roomSetup
     var playerCount: Int = 4
     var roomCode: String?
     var isHost: Bool = true
-    var selectedCircuit: Circuit = Circuit.all[3] // Monza default, matches Reference Image 2
-    var trackSpline: TrackSpline
+    var selectedCircuit: CircuitData { circuitSelection.selectedCircuit }
+    private var cachedSplineCircuitID: String
+    private var cachedTrackSpline: TrackSpline
+    var trackSpline: TrackSpline {
+        if cachedSplineCircuitID != selectedCircuit.id {
+            let built = TrackSpline.build(for: selectedCircuit)
+            cachedSplineCircuitID = selectedCircuit.id
+            cachedTrackSpline = built
+        }
+        return cachedTrackSpline
+    }
     var drivers: [GridRivalDriver] = []
     var userStrategy: RaceStrategy
     var cameraMode: RaceCameraMode = .chase
@@ -25,9 +36,11 @@ final class GridRivalsStore {
     private var raceClockSeconds: Double = 0
     private var simTask: Task<Void, Never>?
 
-    init(initialCircuit: Circuit = Circuit.all[3]) {
-        self.selectedCircuit = initialCircuit
-        self.trackSpline = TrackSpline.build(for: initialCircuit)
+    init(circuitSelection: SharedCircuitSelection = SharedCircuitSelection()) {
+        self.circuitSelection = circuitSelection
+        let initialCircuit = circuitSelection.selectedCircuit
+        self.cachedSplineCircuitID = initialCircuit.id
+        self.cachedTrackSpline = TrackSpline.build(for: initialCircuit)
         let defaultStrat = RaceStrategy.defaultStrategy(pitStops: 2, totalLaps: initialCircuit.totalLaps)
         self.userStrategy = defaultStrat
         let initialDrivers = GridRivalDriver.defaultRoster(playerCount: 4, circuit: initialCircuit)
@@ -48,24 +61,26 @@ final class GridRivalsStore {
 
     // MARK: - Room Setup
 
-    func createRoom(playerCount: Int, circuit: Circuit) {
+    func createRoom(playerCount: Int, circuit: CircuitData) {
         self.playerCount = playerCount
         self.isHost = true
-        self.selectedCircuit = circuit
-        self.trackSpline = TrackSpline.build(for: circuit)
+        circuitSelection.select(circuit)
+        self.cachedSplineCircuitID = circuit.id
+        self.cachedTrackSpline = TrackSpline.build(for: circuit)
         let suffix = Int.random(in: 100...999)
         self.roomCode = "APX\(suffix)"
         resetRosterForLobby()
     }
 
-    func joinRoom(code: String, circuit: Circuit) -> Bool {
+    func joinRoom(code: String, circuit: CircuitData) -> Bool {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard trimmed.count >= 4 else { return false }
         self.roomCode = trimmed
         self.isHost = false
         self.playerCount = 4
-        self.selectedCircuit = circuit
-        self.trackSpline = TrackSpline.build(for: circuit)
+        circuitSelection.select(circuit)
+        self.cachedSplineCircuitID = circuit.id
+        self.cachedTrackSpline = TrackSpline.build(for: circuit)
         resetRosterForLobby()
         return true
     }
@@ -82,7 +97,7 @@ final class GridRivalsStore {
         step = .circuitSelect
     }
 
-    func selectCircuitAndProceed(_ circuit: Circuit) {
+    func selectCircuitAndProceed(_ circuit: CircuitData) {
         selectCircuit(circuit)
         step = .strategySetup
     }
@@ -93,9 +108,10 @@ final class GridRivalsStore {
 
     // MARK: - Strategy Setup (reuses Versus Bot strategy rules)
 
-    func selectCircuit(_ circuit: Circuit) {
-        selectedCircuit = circuit
-        trackSpline = TrackSpline.build(for: circuit)
+    func selectCircuit(_ circuit: CircuitData) {
+        circuitSelection.select(circuit)
+        cachedSplineCircuitID = circuit.id
+        cachedTrackSpline = TrackSpline.build(for: circuit)
         userStrategy = RaceStrategy.defaultStrategy(pitStops: userStrategy.pitStopCount, totalLaps: circuit.totalLaps)
         drivers = GridRivalDriver.defaultRoster(playerCount: playerCount, circuit: circuit)
     }

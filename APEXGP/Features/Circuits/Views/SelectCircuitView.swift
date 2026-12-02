@@ -10,6 +10,9 @@ import SwiftUI
 struct SelectCircuitView: View {
     var circuits: [CircuitData] = CircuitData.all
     var initialSelectionID: String? = nil
+    var eyebrow: String = "TELEMETRY"
+    var subtitle: String = "2026 FIA Formula One World Championship"
+    var backTitle: String = "TELEMETRY"
     var onBack: (() -> Void)? = nil
     var onSelect: ((CircuitData) -> Void)? = nil
 
@@ -37,14 +40,14 @@ struct SelectCircuitView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     if let onBack {
-                        FlowBackBar(title: "TELEMETRY", action: onBack)
+                        FlowBackBar(title: backTitle, action: onBack)
                             .reveal(appeared, 0)
                     }
 
                     ScreenTitle(
-                        eyebrow: "TELEMETRY",
+                        eyebrow: eyebrow,
                         title: "SELECT CIRCUIT",
-                        subtitle: "2026 FIA Formula One World Championship"
+                        subtitle: subtitle
                     )
                     .reveal(appeared, 0)
 

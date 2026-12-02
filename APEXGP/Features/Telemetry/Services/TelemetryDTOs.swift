@@ -52,7 +52,10 @@ nonisolated enum TelemetryError: LocalizedError, Sendable {
 
 nonisolated enum TelemetryAPIConfig {
     static let openF1BaseURL = "https://api.openf1.org/v1"
-    static let fastF1DefaultBaseURL = "http://127.0.0.1:8000"
+    static var fastF1DefaultBaseURL: String {
+        Bundle.main.object(forInfoDictionaryKey: "FastF1APIBaseURL") as? String
+            ?? "http://127.0.0.1:8000"
+    }
 }
 
 // MARK: - OpenF1 Codable DTOs
@@ -289,6 +292,7 @@ nonisolated struct FastF1CompareResponseDTO: Codable, Sendable {
     let distanceM: [Double]
     let driverA: FastF1DriverCompareDTO
     let driverB: FastF1DriverCompareDTO
+    let track: FastF1TrackDTO?
 
     enum CodingKeys: String, CodingKey {
         case source
@@ -304,6 +308,7 @@ nonisolated struct FastF1CompareResponseDTO: Codable, Sendable {
         case distanceM = "distance_m"
         case driverA = "driver_a"
         case driverB = "driver_b"
+        case track
     }
 }
 
@@ -376,6 +381,59 @@ nonisolated struct FastF1TelemetryArraysDTO: Codable, Sendable {
     let brake: [Double]
     let gear: [Double]
     let drs: [Double]
+    let elapsedTimeS: [Double]?
+    let availableChannels: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case speed
+        case throttle
+        case rpm
+        case brake
+        case gear
+        case drs
+        case elapsedTimeS = "elapsed_time_s"
+        case availableChannels = "available_channels"
+    }
+}
+
+nonisolated struct FastF1TrackDTO: Codable, Sendable {
+    let source: String
+    let lapDistanceM: Double
+    let coordinates: [FastF1TrackCoordinateDTO]
+    let corners: [FastF1TrackCornerDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case source
+        case lapDistanceM = "lap_distance_m"
+        case coordinates
+        case corners
+    }
+}
+
+nonisolated struct FastF1TrackCoordinateDTO: Codable, Sendable {
+    let distanceM: Double
+    let x: Double
+    let y: Double
+
+    enum CodingKeys: String, CodingKey {
+        case distanceM = "distance_m"
+        case x
+        case y
+    }
+}
+
+nonisolated struct FastF1TrackCornerDTO: Codable, Sendable {
+    let number: String
+    let distanceM: Double
+    let x: Double
+    let y: Double
+
+    enum CodingKeys: String, CodingKey {
+        case number
+        case distanceM = "distance_m"
+        case x
+        case y
+    }
 }
 
 nonisolated struct FastF1StintDTO: Codable, Sendable, Identifiable {

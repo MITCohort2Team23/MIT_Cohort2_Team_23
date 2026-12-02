@@ -13,7 +13,7 @@ struct DriverSelectView: View {
     @State private var appeared = false
 
     private var activeRoster: [GPDriver] {
-        model.sessionDrivers.isEmpty ? GPDriver.roster : model.sessionDrivers
+        model.sessionDrivers
     }
 
     private var availableTeams: [String] {
@@ -26,7 +26,9 @@ struct DriverSelectView: View {
             (query.isEmpty || d.full.localizedCaseInsensitiveContains(query) || d.team.localizedCaseInsensitiveContains(query) || d.id.localizedCaseInsensitiveContains(query))
         }
     }
-    private var canCompare: Bool { you != nil && rival != nil && you?.id != rival?.id }
+    private var canCompare: Bool {
+        you != nil && rival != nil && you?.id != rival?.id && model.selectedSession != nil && !model.driversLoading
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -35,6 +37,25 @@ struct DriverSelectView: View {
                 sessionStrip.reveal(appeared, 1)
                 searchRow.reveal(appeared, 2)
                 slots.reveal(appeared, 3)
+
+                if model.driversLoading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.mini).tint(F1.red)
+                        Text("Loading session participants...")
+                            .font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
+                    }
+                } else if let error = model.driversError {
+                    Text(error)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(F1.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(F1.surface, in: RoundedRectangle(cornerRadius: 10))
+                } else if model.selectedSession != nil && activeRoster.isEmpty {
+                    Text("No verified participants are available for this session.")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(F1.muted)
+                }
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(Array(filtered.enumerated()), id: \.element.id) { i, d in

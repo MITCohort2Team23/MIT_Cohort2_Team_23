@@ -77,15 +77,6 @@ struct TelemetrySessionOption: Identifiable, Hashable, Sendable {
     let eventName: String?
     let isLiveAvailable: Bool
 
-    static func defaultOptions(year: Int, circuit: GPCircuit) -> [TelemetrySessionOption] {
-        [
-            TelemetrySessionOption(id: "sess-\(year)-\(circuit.id)-Q", year: year, code: "Q", name: "Qualifying", dateStart: nil, dateEnd: nil, openF1SessionKey: nil, eventName: circuit.name, isLiveAvailable: false),
-            TelemetrySessionOption(id: "sess-\(year)-\(circuit.id)-R", year: year, code: "R", name: "Race", dateStart: nil, dateEnd: nil, openF1SessionKey: nil, eventName: circuit.name, isLiveAvailable: false),
-            TelemetrySessionOption(id: "sess-\(year)-\(circuit.id)-FP3", year: year, code: "FP3", name: "Practice 3", dateStart: nil, dateEnd: nil, openF1SessionKey: nil, eventName: circuit.name, isLiveAvailable: false),
-            TelemetrySessionOption(id: "sess-\(year)-\(circuit.id)-FP2", year: year, code: "FP2", name: "Practice 2", dateStart: nil, dateEnd: nil, openF1SessionKey: nil, eventName: circuit.name, isLiveAvailable: false),
-            TelemetrySessionOption(id: "sess-\(year)-\(circuit.id)-FP1", year: year, code: "FP1", name: "Practice 1", dateStart: nil, dateEnd: nil, openF1SessionKey: nil, eventName: circuit.name, isLiveAvailable: false)
-        ]
-    }
 }
 
 struct TyreStintInfo: Identifiable, Equatable, Sendable {
@@ -187,6 +178,7 @@ struct Matchup: Equatable {
     let lapSummaries: [[LapSummaryInfo]]
     let rawTimestamps: [[String]]
     let statusSummary: String
+    let analysis: TelemetryComparison?
 
     private let cache: [FlowMetric: [[Double]]]
     private let times: [[Double]]
@@ -221,6 +213,7 @@ struct Matchup: Equatable {
         lapSummaries = [[], []]
         rawTimestamps = [[], []]
         statusSummary = "Loading telemetry..."
+        analysis = nil
         realSectors = [[nil, nil, nil], [nil, nil, nil]]
 
         let zeros = [Double](repeating: 0, count: 201)
@@ -254,7 +247,8 @@ struct Matchup: Equatable {
         tyreStints: [[TyreStintInfo]],
         lapSummaries: [[LapSummaryInfo]],
         rawTimestamps: [[String]],
-        statusSummary: String
+        statusSummary: String,
+        analysis: TelemetryComparison? = nil
     ) {
         self.circuit = circuit
         self.a = a
@@ -283,6 +277,7 @@ struct Matchup: Equatable {
         self.lapSummaries = lapSummaries
         self.rawTimestamps = rawTimestamps
         self.statusSummary = statusSummary
+        self.analysis = analysis
 
         var combined: [FlowMetric: [[Double]]] = [:]
         for m in FlowMetric.allCases {
@@ -372,6 +367,7 @@ struct Matchup: Equatable {
 enum TelemetryStep: Equatable {
     case circuit, drivers, versus, results
     case moment(FlowMoment)
+    case keyMoment(KeyMoment)
 }
 
 struct FGeo: Equatable {

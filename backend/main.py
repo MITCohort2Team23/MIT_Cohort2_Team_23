@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from datetime import datetime, timedelta
+import logging
 import math
 import os
 import threading
@@ -16,6 +17,8 @@ from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
 import pandas as pd
 import requests
+
+logger = logging.getLogger(__name__)
 
 # Strictly disable FastF1 disk caching to honor zero-persistence requirements.
 fastf1.Cache.set_disabled()
@@ -191,24 +194,34 @@ def _pick_driver_lap(session: Any, driver_code: str, lap_number: Optional[int]) 
             detail=f"No FastF1 laps found for driver {driver_code} in this session.",
         )
 
+    valid_laps = driver_laps[driver_laps["LapTime"].notna()].copy()
+    if "IsAccurate" in valid_laps.columns:
+        accurate = valid_laps["IsAccurate"].fillna(False).astype(bool)
+        valid_laps = valid_laps[accurate]
+    if "Deleted" in valid_laps.columns:
+        valid_laps = valid_laps[~valid_laps["Deleted"].fillna(False).astype(bool)]
+    if "PitOutTime" in valid_laps.columns:
+        valid_laps = valid_laps[valid_laps["PitOutTime"].isna()]
+    if valid_laps.empty:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No valid timed laps found for driver {driver_code} in this session.",
+        )
+
     if lap_number is not None:
-        matched = driver_laps[driver_laps["LapNumber"] == lap_number]
+        matched = valid_laps[valid_laps["LapNumber"] == lap_number]
         if matched.empty:
             raise HTTPException(
                 status_code=404,
-                detail=f"Lap {lap_number} not found for driver {driver_code}.",
+                detail=f"Valid lap {lap_number} not found for driver {driver_code}.",
             )
         return matched.iloc[0]
 
-    fastest = driver_laps.pick_fastest()
+    fastest = valid_laps.pick_fastest()
     if fastest is not None and not pd.isna(fastest.get("LapTime")):
         return fastest
 
-    valid = driver_laps[driver_laps["LapTime"].notna()].sort_values("LapTime")
-    if not valid.empty:
-        return valid.iloc[0]
-
-    return driver_laps.iloc[-1]
+    return valid_laps.sort_values("LapTime").iloc[0]
 
 
 def _extract_stints(driver_laps: Any) -> list[dict[str, Any]]:
@@ -288,7 +301,7 @@ def _resample_arrays(
     }
 
 
-def _resample_fastf1_lap(lap: Any, grid: np.ndarray) -> dict[str, list[float]]:
+def _resample_fastf1_lap(lap: Any, grid: np.ndarray) -> dict[str, Any]:
     try:
         car_data = lap.get_car_data().add_distance()
     except Exception as exc:
@@ -307,13 +320,24 @@ def _resample_fastf1_lap(lap: Any, grid: np.ndarray) -> dict[str, list[float]]:
             return np.full(len(dist), default, dtype=float)
         return pd.to_numeric(df[col], errors="coerce").ffill().bfill().fillna(default).to_numpy(dtype=float)
 
+    available_channels = [
+        channel for channel, column in (
+            ("speed", "Speed"),
+            ("throttle", "Throttle"),
+            ("brake", "Brake"),
+            ("rpm", "RPM"),
+            ("gear", "nGear"),
+            ("drs", "DRS"),
+        )
+        if column in df.columns and pd.to_numeric(df[column], errors="coerce").notna().any()
+    ]
     brake_vals = col_float("Brake") * 100.0 if "Brake" in df.columns else np.zeros(len(dist))
     if brake_vals.max() > 100.0:
         brake_vals = np.clip(brake_vals / 100.0, 0.0, 100.0)
     raw_drs = col_float("DRS")
     drs_vals = np.where(raw_drs >= 10, 100.0, 0.0)
 
-    return _resample_arrays(
+    result = _resample_arrays(
         dist=dist,
         grid=grid,
         speed=col_float("Speed"),
@@ -323,6 +347,78 @@ def _resample_fastf1_lap(lap: Any, grid: np.ndarray) -> dict[str, list[float]]:
         gear=col_float("nGear"),
         drs=drs_vals,
     )
+    result["available_channels"] = available_channels
+
+    time_column = "Time" if "Time" in df.columns else "SessionTime" if "SessionTime" in df.columns else None
+    if time_column is not None:
+        try:
+            elapsed = pd.to_timedelta(df[time_column], errors="coerce").dt.total_seconds().to_numpy(dtype=float)
+            valid = np.isfinite(elapsed)
+            if valid.sum() >= 2:
+                elapsed = elapsed[valid] - elapsed[valid][0]
+                result["elapsed_time_s"] = [round(float(value), 4) for value in np.interp(grid, dist[valid], elapsed)]
+        except (AttributeError, TypeError, ValueError):
+            pass
+    return result
+
+
+def _extract_track_geometry(session: Any, lap: Any) -> Optional[dict[str, Any]]:
+    try:
+        telemetry = lap.get_telemetry()
+        if telemetry is None or telemetry.empty or not {"Distance", "X", "Y"}.issubset(telemetry.columns):
+            return None
+
+        track = telemetry[["Distance", "X", "Y"]].apply(pd.to_numeric, errors="coerce")
+        track = track.dropna().sort_values("Distance").drop_duplicates(subset=["Distance"])
+        if len(track) < 2:
+            return None
+
+        if len(track) > 400:
+            indices = np.linspace(0, len(track) - 1, 400).astype(int)
+            track = track.iloc[indices]
+        coordinates = [
+            {
+                "distance_m": round(float(row.Distance), 1),
+                "x": round(float(row.X), 2),
+                "y": round(float(row.Y), 2),
+            }
+            for row in track.itertuples(index=False)
+        ]
+        corners: list[dict[str, Any]] = []
+        circuit_info = session.get_circuit_info()
+        corner_rows = getattr(circuit_info, "corners", None)
+        if corner_rows is not None and not corner_rows.empty:
+            for corner in corner_rows.itertuples(index=False):
+                corner_values = corner._asdict()
+                x = _safe_float(corner_values.get("X"))
+                y = _safe_float(corner_values.get("Y"))
+                number = corner_values.get("Number")
+                if x is None or y is None or number is None:
+                    continue
+                distance = _safe_float(corner_values.get("Distance"))
+                if distance is None:
+                    nearest = min(
+                        coordinates,
+                        key=lambda point: (point["x"] - x) ** 2 + (point["y"] - y) ** 2,
+                    )
+                    distance = nearest["distance_m"]
+                letter = str(corner_values.get("Letter", "") or "").strip()
+                label = f"{number}{letter}"
+                corners.append({
+                    "number": label,
+                    "distance_m": round(distance, 1),
+                    "x": round(x, 2),
+                    "y": round(y, 2),
+                })
+        return {
+            "source": "FastF1 lap position telemetry",
+            "lap_distance_m": round(float(coordinates[-1]["distance_m"]), 1),
+            "coordinates": coordinates,
+            "corners": corners,
+        }
+    except Exception as exc:
+        logger.warning("FastF1 track geometry unavailable for selected lap: %s", exc)
+        return None
 
 
 def _zone_metrics(speed: list[float]) -> dict[str, float]:
@@ -473,7 +569,11 @@ def _openf1_historical_driver(
         return None, None
 
     timed_laps = [
-        l for l in laps_raw if _safe_float(l.get("lap_duration")) and _safe_float(l.get("lap_duration")) > 20 and l.get("date_start")
+        l for l in laps_raw
+        if _safe_float(l.get("lap_duration"))
+        and _safe_float(l.get("lap_duration")) > 20
+        and l.get("date_start")
+        and not bool(l.get("is_pit_out_lap"))
     ]
     if not timed_laps:
         raise HTTPException(status_code=404, detail=f"No timed laps with start timestamps for {driver_code}.")
@@ -527,15 +627,40 @@ def _openf1_historical_driver(
         )
 
     # Sort chronologically and integrate speed over time to compute distance along the lap.
+    car_raw = [
+        row for row in car_raw
+        if row.get("date") and _safe_float(row.get("speed")) is not None
+    ]
+    if len(car_raw) < 5:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Insufficient valid speed telemetry points for {driver_code} lap {lap_num}.",
+        )
     car_raw.sort(key=lambda r: str(r.get("date", "")))
     times = [datetime.fromisoformat(str(r["date"]).replace("Z", "+00:00")).timestamp() for r in car_raw]
-    speeds = np.array([float(r.get("speed") or 0.0) for r in car_raw], dtype=float)
-    throttles = np.array([float(r.get("throttle") or 0.0) for r in car_raw], dtype=float)
-    rpms = np.array([float(r.get("rpm") or 0.0) for r in car_raw], dtype=float)
-    brakes = np.array([min(100.0, max(0.0, float(r.get("brake") or 0.0))) for r in car_raw], dtype=float)
-    gears = np.array([float(r.get("n_gear") or 0.0) for r in car_raw], dtype=float)
-    drs_raw = np.array([float(r.get("drs") or 0.0) for r in car_raw], dtype=float)
+    speeds = np.array([float(r["speed"]) for r in car_raw], dtype=float)
+
+    def channel_array(name: str) -> tuple[np.ndarray, bool]:
+        values = np.array([_safe_float(row.get(name)) if row.get(name) is not None else np.nan for row in car_raw], dtype=float)
+        valid = np.isfinite(values)
+        if not valid.any():
+            return np.zeros(len(car_raw), dtype=float), False
+        positions = np.arange(len(values))
+        return np.interp(positions, positions[valid], values[valid]), True
+
+    throttles, has_throttle = channel_array("throttle")
+    rpms, has_rpm = channel_array("rpm")
+    brakes, has_brake = channel_array("brake")
+    gears, has_gear = channel_array("n_gear")
+    drs_raw, has_drs = channel_array("drs")
+    brakes = np.clip(brakes, 0.0, 100.0)
     drs = np.where(drs_raw >= 10, 100.0, 0.0)
+    available_channels = ["speed"]
+    if has_throttle: available_channels.append("throttle")
+    if has_brake: available_channels.append("brake")
+    if has_rpm: available_channels.append("rpm")
+    if has_gear: available_channels.append("gear")
+    if has_drs: available_channels.append("drs")
 
     dist = np.zeros(len(car_raw), dtype=float)
     for i in range(1, len(car_raw)):
@@ -543,9 +668,18 @@ def _openf1_historical_driver(
         v_avg_ms = ((speeds[i] + speeds[i - 1]) / 2.0) / 3.6
         dist[i] = dist[i - 1] + v_avg_ms * dt
 
-    total_dist = float(dist[-1]) if dist[-1] > 500 else 5000.0
+    total_dist = float(dist[-1])
+    if total_dist <= 500:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unable to calculate a valid lap distance from {driver_code}'s speed telemetry.",
+        )
     grid = np.linspace(0.0, total_dist, samples)
     resampled = _resample_arrays(dist, grid, speeds, throttles, rpms, brakes, gears, drs)
+    resampled["available_channels"] = available_channels
+    resampled["elapsed_time_s"] = [
+        round(float(value), 4) for value in np.interp(grid, dist, np.array(times) - times[0])
+    ]
 
     comp, age = compound_for_lap(lap_num)
     s1 = _safe_float(chosen.get("duration_sector_1"))
@@ -733,6 +867,7 @@ async def compare_drivers(
             grid = np.linspace(0.0, max_dist, samples)
             res_a = _resample_fastf1_lap(picked_a, grid)
             res_b = _resample_fastf1_lap(picked_b, grid)
+            track = _extract_track_geometry(sess, picked_a)
             laps_a = sess.laps.pick_drivers(code_a)
             laps_b = sess.laps.pick_drivers(code_b)
 
@@ -781,6 +916,7 @@ async def compare_drivers(
                 "distance_m": [round(float(d), 1) for d in grid],
                 "driver_a": make_ff1_driver(code_a, picked_a, res_a, laps_a),
                 "driver_b": make_ff1_driver(code_b, picked_b, res_b, laps_b),
+                "track": track,
             }
         else:
             # F1 LiveTiming requires F1TV credentials; use FastF1 event/results metadata
@@ -805,6 +941,7 @@ async def compare_drivers(
                 "distance_m": [round(float(d), 1) for d in grid],
                 "driver_a": drv_a,
                 "driver_b": drv_b,
+                "track": None,
             }
 
         with _cache_lock:

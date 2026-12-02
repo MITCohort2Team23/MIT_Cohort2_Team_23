@@ -8,7 +8,7 @@ struct TelemetryFlowView: View {
             Backdrop()
             switch model.step {
             case .circuit:
-                CircuitSelectView { model.selectCircuit($0) }.flowTransition()
+                CircuitSelectView(model: model) { model.selectCircuit($0) }.flowTransition()
             case .drivers:
                 DriverSelectView(
                     model: model,
@@ -37,23 +37,29 @@ struct TelemetryFlowView: View {
                 }
             case .results:
                 if let m = model.matchup {
-                    FlowResultsView(
+                    QualifyingTelemetryResultsView(
                         model: model,
-                        m: m,
-                        restoreToKeyMoments: $model.restoreToKeyMoments,
+                        matchup: m,
                         onBack: {
                             model.cancelActiveLoads()
                             model.step = .drivers
                         },
                         onMoment: {
                             model.stopLivePolling()
-                            model.restoreToKeyMoments = true
-                            model.step = .moment($0)
+                            model.step = .keyMoment($0)
                         }
                     ).flowTransition()
                 }
             case .moment(let kind):
                 if let m = model.matchup { momentScreen(kind, m).flowTransition() }
+            case .keyMoment(let moment):
+                if let comparison = model.matchup?.analysis {
+                    KeyMomentDetailView(
+                        moment: moment,
+                        comparison: comparison,
+                        onBack: { model.step = .results }
+                    ).flowTransition()
+                }
             }
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.88), value: model.step)
@@ -70,12 +76,13 @@ struct TelemetryFlowView: View {
 }
 
 struct CircuitSelectView: View {
+    @Bindable var model: TelemetryModel
     let onSelect: (GPCircuit) -> Void
     @State private var query = ""
     @State private var appeared = false
 
     private var filtered: [GPCircuit] {
-        query.isEmpty ? GPCircuit.all : GPCircuit.all.filter {
+        query.isEmpty ? model.availableCircuits : model.availableCircuits.filter {
             $0.name.localizedCaseInsensitiveContains(query) || $0.place.localizedCaseInsensitiveContains(query)
         }
     }
@@ -84,8 +91,30 @@ struct CircuitSelectView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 ScreenTitle(eyebrow: "TELEMETRY", title: "SELECT CIRCUIT",
-                            subtitle: "2026 FIA Formula One World Championship").reveal(appeared, 0)
+                            subtitle: "\(model.selectedYear) FIA Formula One World Championship").reveal(appeared, 0)
                 CapsuleSearchField(prompt: "Search circuits or Grand Prix", text: $query).reveal(appeared, 1)
+
+                if model.circuitsLoading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.mini).tint(F1.red)
+                        Text("Loading \(model.selectedYear) circuit schedule...")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
+                    }
+                    .padding(.vertical, 8)
+                }
+
+                if let error = model.circuitsError {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(F1.yellow)
+                        Text("\(error) Showing saved circuit choices.")
+                            .font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
+                        Spacer()
+                        Button("Retry") { model.loadCircuitsForCurrentYear() }
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(F1.red)
+                    }
+                    .padding(9)
+                    .background(F1.surface, in: RoundedRectangle(cornerRadius: 10))
+                }
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(Array(filtered.enumerated()), id: \.element.id) { i, c in
@@ -94,7 +123,6 @@ struct CircuitSelectView: View {
                             .reveal(appeared, i + 2)
                     }
                 }
-
                 if filtered.isEmpty {
                     Text("No circuits found. Try another search 🫠")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(F1.muted)
@@ -103,7 +131,10 @@ struct CircuitSelectView: View {
             }
             .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 24)
         }
-        .onAppear { appeared = true }
+        .onAppear {
+            appeared = true
+            model.loadCircuitsForCurrentYear()
+        }
     }
 }
 
@@ -118,14 +149,19 @@ struct CircuitCard: View {
                 endPoint: .bottomTrailing
             )
 
-            CircuitShape(pts: circuit.pts)
-                .stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                .shadow(color: circuit.tint.opacity(0.45), radius: 5)
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-                .padding(.bottom, 46)
-
             LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .bottom, endPoint: .center)
+
+            VStack(spacing: 5) {
+                Image(systemName: "map")
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(circuit.tint)
+                Text("LAYOUT FROM SESSION DATA")
+                    .font(.system(size: 7, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(F1.muted)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.bottom, 34)
 
             Image(systemName: "chevron.right")
                 .font(.system(size: 10, weight: .bold))

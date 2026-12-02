@@ -64,6 +64,9 @@ enum TelemetryLoadState: Equatable {
 final class TelemetryModel {
     var step: TelemetryStep = .circuit
     var circuit: GPCircuit = GPCircuit.all[0]
+    var availableCircuits: [GPCircuit] = GPCircuit.all
+    var circuitsLoading = false
+    var circuitsError: String?
     var you: GPDriver?
     var rival: GPDriver?
     var matchup: Matchup?
@@ -75,8 +78,9 @@ final class TelemetryModel {
     var selectedSession: TelemetrySessionOption?
     var sessionsLoading: Bool = false
     var sessionsError: String?
-    var sessionDrivers: [GPDriver] = GPDriver.roster
+    var sessionDrivers: [GPDriver] = []
     var driversLoading: Bool = false
+    var driversError: String?
 
     // Comparison loading/error state
     var loadState: TelemetryLoadState = .idle
@@ -94,14 +98,45 @@ final class TelemetryModel {
     private var sessionsTask: Task<Void, Never>?
     private var driversTask: Task<Void, Never>?
     private var livePollTask: Task<Void, Never>?
+    private var circuitsTask: Task<Void, Never>?
 
     let supportedYears = [2026, 2025, 2024, 2023]
+
+    func loadCircuitsForCurrentYear() {
+        guard !circuitsLoading else { return }
+        circuitsTask?.cancel()
+        circuitsLoading = true
+        circuitsError = nil
+        let targetYear = selectedYear
+        circuitsTask = Task {
+            do {
+                let circuits = try await TelemetryManager.shared.loadCircuits(year: targetYear)
+                guard !Task.isCancelled else { return }
+                availableCircuits = circuits
+                if let matching = circuits.first(where: { $0.id == circuit.id }) {
+                    circuit = matching
+                }
+                circuitsLoading = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                circuitsLoading = false
+                circuitsError = error.localizedDescription
+            }
+        }
+    }
 
     func selectCircuit(_ c: GPCircuit) {
         loadTask?.cancel()
         stopLivePolling()
         circuit = c
         step = .drivers
+        you = nil
+        rival = nil
+        selectedSession = nil
+        availableSessions = []
+        sessionDrivers = []
         selectedLapA = nil
         selectedLapB = nil
         loadSessionsForCurrentCircuit()
@@ -111,6 +146,11 @@ final class TelemetryModel {
         guard selectedYear != year else { return }
         loadTask?.cancel()
         selectedYear = year
+        you = nil
+        rival = nil
+        selectedSession = nil
+        availableSessions = []
+        sessionDrivers = []
         selectedLapA = nil
         selectedLapB = nil
         loadSessionsForCurrentCircuit()
@@ -119,6 +159,8 @@ final class TelemetryModel {
     func selectSession(_ session: TelemetrySessionOption) {
         loadTask?.cancel()
         selectedSession = session
+        you = nil
+        rival = nil
         selectedLapA = nil
         selectedLapB = nil
         loadDriversForSelectedSession()
@@ -129,6 +171,11 @@ final class TelemetryModel {
         driversTask?.cancel()
         sessionsLoading = true
         sessionsError = nil
+        driversLoading = false
+        availableSessions = []
+        selectedSession = nil
+        sessionDrivers = []
+        driversError = nil
 
         let targetCircuit = circuit
         let targetYear = selectedYear
@@ -157,21 +204,25 @@ final class TelemetryModel {
             } catch {
                 guard !Task.isCancelled else { return }
                 sessionsLoading = false
+                driversLoading = false
                 sessionsError = error.localizedDescription
-                let fallback = TelemetrySessionOption.defaultOptions(year: targetYear, circuit: targetCircuit)
-                availableSessions = fallback
-                if selectedSession == nil {
-                    selectedSession = fallback.first
-                }
-                sessionDrivers = GPDriver.roster
+                availableSessions = []
+                selectedSession = nil
+                sessionDrivers = []
             }
         }
     }
 
     func loadDriversForSelectedSession() {
-        guard let session = selectedSession else { return }
+        guard let session = selectedSession else {
+            driversLoading = false
+            sessionDrivers = []
+            return
+        }
         driversTask?.cancel()
         driversLoading = true
+        driversError = nil
+        sessionDrivers = []
         let targetCircuit = circuit
 
         driversTask = Task {
@@ -183,23 +234,24 @@ final class TelemetryModel {
                 guard !Task.isCancelled else { return }
                 if !drivers.isEmpty {
                     sessionDrivers = drivers
+                    let driverIDs = Set(drivers.map(\.id))
+                    if let you, !driverIDs.contains(you.id) { self.you = nil }
+                    if let rival, !driverIDs.contains(rival.id) { self.rival = nil }
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                sessionDrivers = GPDriver.roster
+                sessionDrivers = []
+                driversError = error.localizedDescription
             }
             driversLoading = false
         }
     }
 
     func startCompare() {
-        guard let y = you, let r = rival else { return }
+        guard let y = you, let r = rival, let activeSession = selectedSession else { return }
         stopLivePolling()
-        let activeSession = selectedSession
-            ?? TelemetrySessionOption.defaultOptions(year: selectedYear, circuit: circuit).first!
-        selectedSession = activeSession
 
         matchup = Matchup(circuit: circuit, a: y, b: r)
         step = .versus
@@ -216,9 +268,7 @@ final class TelemetryModel {
     }
 
     func retryCompare() {
-        guard let y = you, let r = rival else { return }
-        let activeSession = selectedSession
-            ?? TelemetrySessionOption.defaultOptions(year: selectedYear, circuit: circuit).first!
+        guard let y = you, let r = rival, let activeSession = selectedSession else { return }
         performComparisonFetch(
             circuit: circuit,
             driverA: y,
@@ -256,24 +306,10 @@ final class TelemetryModel {
         circuit = m.circuit
         you = m.a
         rival = m.b
-        matchup = m
-        step = .results
-        if m.isPlaceholder {
-            let session = TelemetrySessionOption.defaultOptions(year: selectedYear, circuit: m.circuit)[0]
-            selectedSession = session
-            performComparisonFetch(
-                circuit: m.circuit,
-                driverA: m.a,
-                driverB: m.b,
-                session: session,
-                lapA: nil,
-                lapB: nil,
-                forceRefresh: false,
-                transitionToResultsOnDone: true
-            )
-        } else {
-            loadState = .loaded
-        }
+        matchup = nil
+        selectedSession = nil
+        step = .drivers
+        loadSessionsForCurrentCircuit()
     }
 
     // MARK: - Live Polling (active only for live sessions)
@@ -330,6 +366,7 @@ final class TelemetryModel {
         loadTask?.cancel()
         sessionsTask?.cancel()
         driversTask?.cancel()
+        circuitsTask?.cancel()
         stopLivePolling()
     }
 

@@ -15,6 +15,7 @@ final class TelemetryManager {
     private var sessionsMemoryCache: [String: [TelemetrySessionOption]] = [:]
     private var driversMemoryCache: [String: [GPDriver]] = [:]
     private var liveMatchupMemoryCache: [String: Matchup] = [:]
+    private var circuitsMemoryCache: [Int: [GPCircuit]] = [:]
 
     private init() {}
 
@@ -22,6 +23,35 @@ final class TelemetryManager {
         sessionsMemoryCache.removeAll()
         driversMemoryCache.removeAll()
         liveMatchupMemoryCache.removeAll()
+        circuitsMemoryCache.removeAll()
+    }
+
+    func loadCircuits(year: Int) async throws -> [GPCircuit] {
+        if let cached = circuitsMemoryCache[year], !cached.isEmpty { return cached }
+        let response = try await fastF1.fetchSessions(year: year)
+        let circuits = response.events.map { event -> GPCircuit in
+            let existing = GPCircuit.all.first {
+                $0.name.localizedCaseInsensitiveCompare(event.eventName) == .orderedSame ||
+                $0.place.localizedCaseInsensitiveContains(event.location)
+            }
+            let slug = event.eventName
+                .lowercased()
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                .joined(separator: "-")
+            return GPCircuit(
+                id: existing?.id ?? slug,
+                name: event.eventName,
+                place: [event.location, event.country].filter { !$0.isEmpty }.joined(separator: " · "),
+                lengthM: existing?.lengthM ?? 0,
+                tint: existing?.tint ?? F1.red,
+                pts: existing?.pts ?? []
+            )
+        }
+        guard !circuits.isEmpty else {
+            throw TelemetryError.emptyResponse("No circuit events available for \(year).")
+        }
+        circuitsMemoryCache[year] = circuits
+        return circuits
     }
 
     // MARK: - 1. Automatic Session Discovery (No manual provider selection)
@@ -81,28 +111,29 @@ final class TelemetryManager {
         }
 
         let preferOpenF1 = isSessionLiveOrCurrent(session)
-        let drivers: [GPDriver]
-
+        var lastError: Error?
         if preferOpenF1 {
-            if let openF1Drivers = try? await fetchOpenF1Drivers(for: circuit, session: session), !openF1Drivers.isEmpty {
-                drivers = openF1Drivers
-            } else if let ff1Drivers = try? await fetchFastF1Drivers(for: circuit, session: session), !ff1Drivers.isEmpty {
-                drivers = ff1Drivers
-            } else {
-                drivers = GPDriver.roster
-            }
+            do {
+                let drivers = try await fetchOpenF1Drivers(for: circuit, session: session)
+                if !drivers.isEmpty { driversMemoryCache[memKey] = drivers; return drivers }
+            } catch { lastError = error }
+            do {
+                let drivers = try await fetchFastF1Drivers(for: circuit, session: session)
+                if !drivers.isEmpty { driversMemoryCache[memKey] = drivers; return drivers }
+            } catch { lastError = lastError ?? error }
         } else {
-            if let ff1Drivers = try? await fetchFastF1Drivers(for: circuit, session: session), !ff1Drivers.isEmpty {
-                drivers = ff1Drivers
-            } else if let openF1Drivers = try? await fetchOpenF1Drivers(for: circuit, session: session), !openF1Drivers.isEmpty {
-                drivers = openF1Drivers
-            } else {
-                drivers = GPDriver.roster
-            }
+            do {
+                let drivers = try await fetchFastF1Drivers(for: circuit, session: session)
+                if !drivers.isEmpty { driversMemoryCache[memKey] = drivers; return drivers }
+            } catch { lastError = error }
+            do {
+                let drivers = try await fetchOpenF1Drivers(for: circuit, session: session)
+                if !drivers.isEmpty { driversMemoryCache[memKey] = drivers; return drivers }
+            } catch { lastError = lastError ?? error }
         }
-
-        driversMemoryCache[memKey] = drivers
-        return drivers
+        throw lastError ?? TelemetryError.emptyResponse(
+            "No participating drivers are available for \(session.name) at \(circuit.name)."
+        )
     }
 
     // MARK: - 3. Automatic Comparison Fetch (Cache -> Primary Provider -> Fallback Provider)
@@ -703,7 +734,13 @@ final class TelemetryManager {
         )
 
         guard isConsistentTelemetry(resp.driverA.telemetry),
-              isConsistentTelemetry(resp.driverB.telemetry) else {
+              isConsistentTelemetry(resp.driverB.telemetry),
+              resp.distanceM.count == resp.driverA.telemetry.speed.count,
+              resp.distanceM.count == resp.driverB.telemetry.speed.count,
+              resp.distanceM.count >= 5,
+              zip(resp.distanceM, resp.distanceM.dropFirst()).allSatisfy({ $1 > $0 }),
+              resp.driverA.telemetry.availableChannels?.contains("speed") != false,
+              resp.driverB.telemetry.availableChannels?.contains("speed") != false else {
             throw TelemetryError.emptyResponse("FastF1 returned incomplete telemetry for \(driverA.id) vs \(driverB.id).")
         }
 
@@ -774,6 +811,62 @@ final class TelemetryManager {
             LapSummaryInfo(lapNumber: $0.lapNumber, lapTimeS: $0.lapTimeS, sector1S: $0.sector1S, sector2S: $0.sector2S, sector3S: $0.sector3S, compound: $0.compound, tyreLife: $0.tyreLife, isPersonalBest: $0.isPersonalBest)
         }
 
+        let geometry = resp.track.flatMap { track -> CircuitGeometry? in
+            guard track.coordinates.count >= 2 else { return nil }
+            return CircuitGeometry(
+                circuitId: circuit.id,
+                lapDistanceM: track.lapDistanceM,
+                coordinates: track.coordinates.map {
+                    TrackCoordinate(distanceM: $0.distanceM, x: $0.x, y: $0.y)
+                },
+                corners: track.corners.map {
+                    TrackCorner(number: $0.number, distanceM: $0.distanceM, x: $0.x, y: $0.y)
+                },
+                source: track.source
+            )
+        }
+
+        func makeDriverTelemetry(_ dto: FastF1DriverCompareDTO, driver: GPDriver) -> DriverTelemetry {
+            let channels = Set((dto.telemetry.availableChannels ?? ["speed"]).compactMap(TelemetryChannel.init(rawValue:)))
+            let samples = resp.distanceM.enumerated().map { index, distance in
+                TelemetrySample(
+                    id: index,
+                    distanceM: distance,
+                    elapsedTimeS: dto.telemetry.elapsedTimeS.flatMap { $0.indices.contains(index) ? $0[index] : nil },
+                    speedKmh: dto.telemetry.speed.indices.contains(index) ? dto.telemetry.speed[index] : 0,
+                    throttlePercent: channels.contains(.throttle) ? dto.telemetry.throttle.indices.contains(index) ? dto.telemetry.throttle[index] : nil : nil,
+                    brakePercent: channels.contains(.brake) ? dto.telemetry.brake.indices.contains(index) ? dto.telemetry.brake[index] : nil : nil,
+                    rpm: channels.contains(.rpm) ? dto.telemetry.rpm.indices.contains(index) ? dto.telemetry.rpm[index] : nil : nil,
+                    gear: channels.contains(.gear) ? dto.telemetry.gear.indices.contains(index) ? dto.telemetry.gear[index] : nil : nil,
+                    drs: channels.contains(.drs) ? dto.telemetry.drs.indices.contains(index) ? dto.telemetry.drs[index] : nil : nil,
+                    x: nil,
+                    y: nil
+                )
+            }
+            return DriverTelemetry(
+                driverCode: driver.id,
+                driverName: driver.full,
+                lap: QualifyingLap(
+                    lapNumber: dto.lapNumber,
+                    lapTimeS: dto.lapTimeS,
+                    source: resp.telemetryOrigin ?? resp.source,
+                    availableChannels: channels,
+                    samples: samples
+                )
+            )
+        }
+        let analysis = TelemetryComparison(
+            circuitName: circuit.name,
+            sessionTitle: "\(resp.year) \(resp.sessionName)",
+            driverA: makeDriverTelemetry(resp.driverA, driver: driverA),
+            driverB: makeDriverTelemetry(resp.driverB, driver: driverB),
+            geometry: geometry,
+            distanceGridM: resp.distanceM,
+            distanceSource: resp.telemetryOrigin == "fastf1_direct"
+                ? "FastF1 car telemetry distance"
+                : "Distance estimated from telemetry speed"
+        )
+
         return Matchup(
             circuit: circuit,
             a: driverA,
@@ -803,7 +896,8 @@ final class TelemetryManager {
             tyreStints: [stintsA, stintsB],
             lapSummaries: [lapsA, lapsB],
             rawTimestamps: [[], []],
-            statusSummary: "Historical telemetry"
+            statusSummary: "Historical telemetry",
+            analysis: analysis
         )
     }
 
@@ -1147,7 +1241,13 @@ final class TelemetryManager {
         case "MIA": return ["miami"]
         case "MON": return ["monaco", "monte carlo"]
         case "IMO": return ["imola", "emilia"]
-        default: return [circuit.name.lowercased(), circuit.place.lowercased()]
+        default:
+            let eventName = circuit.name.lowercased().replacingOccurrences(of: " grand prix", with: "")
+            let locations = circuit.place
+                .lowercased()
+                .split(separator: "·")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return ([eventName] + locations).filter { !$0.isEmpty }
         }
     }
 

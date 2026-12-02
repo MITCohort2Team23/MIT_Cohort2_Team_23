@@ -40,6 +40,7 @@ struct NewsArticle: Codable, Identifiable, Equatable {
     let category: [String]?
     let sourceCategory: [String]?
     let published: String?
+    let sourceNameOverride: String?
 
     private enum CodingKeys: String, CodingKey {
         case apiID = "id"
@@ -52,6 +53,7 @@ struct NewsArticle: Codable, Identifiable, Equatable {
         case category
         case sourceCategory = "source_category"
         case published
+        case sourceNameOverride = "source_name_override"
     }
 
     init(from decoder: Decoder) throws {
@@ -66,6 +68,33 @@ struct NewsArticle: Codable, Identifiable, Equatable {
         category = try container.decodeIfPresent(NewsLabels.self, forKey: .category)?.values
         sourceCategory = try container.decodeIfPresent(NewsLabels.self, forKey: .sourceCategory)?.values
         published = try container.decodeIfPresent(String.self, forKey: .published)
+        sourceNameOverride = try container.decodeIfPresent(String.self, forKey: .sourceNameOverride)
+    }
+
+    init(
+        apiID: String? = nil,
+        title: String,
+        description: String? = nil,
+        url: String? = nil,
+        author: String? = nil,
+        image: String? = nil,
+        language: String? = nil,
+        category: [String]? = nil,
+        sourceCategory: [String]? = nil,
+        published: String? = nil,
+        sourceNameOverride: String? = nil
+    ) {
+        self.apiID = apiID
+        self.title = title
+        self.description = description
+        self.url = url
+        self.author = author
+        self.image = image
+        self.language = language
+        self.category = category
+        self.sourceCategory = sourceCategory
+        self.published = published
+        self.sourceNameOverride = sourceNameOverride
     }
 
     var id: String {
@@ -99,6 +128,9 @@ struct NewsArticle: Codable, Identifiable, Equatable {
         }
         components.scheme = components.scheme?.lowercased()
         components.host = components.host?.lowercased()
+        if components.host?.hasPrefix("www.") == true {
+            components.host?.removeFirst(4)
+        }
         let queryItems = components.queryItems?.filter { item in
             let name = item.name.lowercased()
             return !name.hasPrefix("utm_") && name != "fbclid" && name != "gclid"
@@ -120,6 +152,10 @@ struct NewsArticle: Codable, Identifiable, Equatable {
     }
 
     var sourceName: String {
+        if let sourceNameOverride = sourceNameOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !sourceNameOverride.isEmpty {
+            return sourceNameOverride
+        }
         if let author = author?.trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
             return author
         }
@@ -135,6 +171,14 @@ struct NewsArticle: Codable, Identifiable, Equatable {
         guard let published else { return "Date unavailable" }
         guard let publishedDate else { return published }
         return publishedDate.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    var normalizedTitle: String {
+        title
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     var relativePublishedLabel: String {
@@ -204,7 +248,16 @@ struct NewsArticle: Codable, Identifiable, Equatable {
         if let date = fractionalFormatter.date(from: value) {
             return date
         }
-        return ISO8601DateFormatter().date(from: value)
+        if let date = ISO8601DateFormatter().date(from: value) {
+            return date
+        }
+
+        let currentsFormatter = DateFormatter()
+        currentsFormatter.locale = Locale(identifier: "en_US_POSIX")
+        currentsFormatter.calendar = Calendar(identifier: .gregorian)
+        currentsFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        currentsFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        return currentsFormatter.date(from: value)
     }
 }
 

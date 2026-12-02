@@ -1,23 +1,27 @@
 # F1-final
 # F1-final
 
-## Currents F1 News
+## F1 News
 
-The News section loads English Formula 1 headlines from Currents API. It requests
-10 stories at a time and caches a successful response for 15 minutes; pull down
-on the News screen to refresh immediately.
+The News section combines English Formula 1 search results from Currents API and
+GNews. Each source is queried independently; a failure from one does not block
+the other. Results are de-duplicated by normalized URL and title, sorted newest
+first, and cached locally for offline fallback. Pull down on News to refresh.
+Sorting and displayed timestamps use each article's publication time, not its
+fetch or cache time. Currents searches a rolling seven-day window; GNews requests
+up to 10 articles sorted by publication time from the last 48 hours, ending
+12 hours ago to respect the Free plan's publication delay.
 
-### Configure the API key
+### Configure API keys once
 
-1. Obtain a Currents API key from Currents.
-2. Copy `CurrentsAPI.local.xcconfig.example` to `CurrentsAPI.local.xcconfig` and
-   replace `YOUR_CURRENTS_API_KEY` with your key. The local file is ignored by Git.
-3. For command-line builds, pass the local file with
-   `xcodebuild -project f1_team23.xcodeproj -scheme f1 -xcconfig CurrentsAPI.local.xcconfig`.
-   In Xcode, set `CURRENTS_API_KEY` as a local User-Defined build setting (or
-   select the local xcconfig for the target configuration).
+Copy `CurrentsAPI.local.xcconfig.example` to
+`CurrentsAPI.local.xcconfig` and replace both placeholder values with your
+provider keys. The local file is ignored by Git. The app target's Debug and
+Release configurations are linked to it, so normal Xcode Run and command-line
+builds load both keys through the generated Info.plist without scheme or
+environment-variable changes. The example contains placeholders only.
 
-The app reads the generated `CurrentsAPIKey` Info.plist value. Never commit a
-real API key. Keys embedded in an iOS app can be extracted, so this direct
-integration is for demos only; production apps should proxy requests through a
-server that protects the key.
+Currents uses its Bearer authorization header. GNews uses its official `apikey`
+search parameter. Never commit real keys. API keys embedded in an iOS app (and
+GNews query URLs) can be extracted; this direct integration is demo-only.
+Production apps should proxy requests through a server that protects the keys.

@@ -273,7 +273,7 @@ private struct NewsDetailSheet: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(F1.red, in: Capsule())
-                    Text(article.publishedLabel)
+                    Text(article.relativePublishedLabel)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(F1.muted)
                 }

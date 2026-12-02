@@ -60,44 +60,11 @@ final class NewsViewModel {
 
         do {
             let response = try await service.fetchArticles(forceRefresh: forceRefresh)
-            articles = Self.uniqueUsefulArticles(response)
+            articles = response.articles
+            errorMessage = response.warningMessage
             hasLoaded = true
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private static func uniqueUsefulArticles(_ articles: [NewsArticle]) -> [NewsArticle] {
-        var seenIDs = Set<String>()
-        var seenURLs = Set<String>()
-
-        let uniqueArticles = articles.filter { article in
-            let title = article.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard title.count >= 8,
-                  title.rangeOfCharacter(from: .letters) != nil,
-                  !["news", "breaking news", "article", "untitled"].contains(title.lowercased()) else {
-                return false
-            }
-
-            guard seenIDs.insert(article.id).inserted else { return false }
-            if let canonicalURL = article.canonicalURL,
-               !seenURLs.insert(canonicalURL).inserted {
-                return false
-            }
-            return true
-        }
-
-        return uniqueArticles.enumerated().sorted { lhs, rhs in
-            switch (lhs.element.publishedDate, rhs.element.publishedDate) {
-            case let (leftDate?, rightDate?) where leftDate != rightDate:
-                return leftDate > rightDate
-            case (.some, .none):
-                return true
-            case (.none, .some):
-                return false
-            default:
-                return lhs.offset < rhs.offset
-            }
-        }.map(\.element)
     }
 }

@@ -1,3 +1,6 @@
 CurrentsAPI.local.xcconfig
 *.local.xcconfig
 CurrentsAPI.local
+f1_team23.xcodeproj/xcshareddata/xcschemes/f1.xcscheme
+**/xcuserdata/
+**/*.xcuserstate

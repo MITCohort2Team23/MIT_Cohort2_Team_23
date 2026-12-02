@@ -373,7 +373,7 @@ struct Matchup: Equatable {
 
 enum TelemetryStep: Equatable {
     case circuit, drivers, versus, results
-    case moment(FlowMoment)
+    case moment(KeyMoment)
 }
 
 struct FGeo: Equatable {

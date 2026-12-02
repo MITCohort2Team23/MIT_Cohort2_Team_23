@@ -5,7 +5,7 @@ struct FlowResultsView: View {
     let m: Matchup
     @Binding var restoreToKeyMoments: Bool
     let onBack: () -> Void
-    let onMoment: (FlowMoment) -> Void
+    let onMoment: (KeyMoment) -> Void
 
     @State private var metric: FlowMetric = .speed
     @State private var scrub: Double = 0.62
@@ -675,52 +675,91 @@ struct FlowResultsView: View {
     }
 
     private var keyMoments: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let moments = TelemetryAnalysisEngine.analyze(matchup: m)
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle("KEY MOMENTS")
                 Spacer()
-                Text("Telemetry breakdown").font(.system(size: 11, weight: .semibold)).foregroundStyle(F1.muted)
+                Text(moments.isEmpty ? "No major deltas" : "\(moments.count) detected")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(F1.muted)
             }
-            HStack(spacing: 10) {
-                ForEach(FlowMoment.allCases) { k in
-                    HButton(action: { onMoment(k) }) { momentTile(k) }.buttonStyle(PressStyle())
+
+            if moments.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Closely Matched Lap")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("No major single-corner telemetry divergences were detected between \(m.a.last) and \(m.b.last) in this session.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(F1.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(F1.surface, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08), lineWidth: 1))
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(moments) { moment in
+                            HButton(action: { onMoment(moment) }) {
+                                dynamicMomentTile(moment)
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
                 }
             }
         }
     }
 
-    private func tileDetail(_ k: FlowMoment) -> String {
-        switch k {
-        case .straight: "Top speed\n\(Int(max(m.pa.top, m.pb.top))) km/h"
-        case .turn11:   "Apex speed\n\(Int(max(m.pa.t11Apex, m.pb.t11Apex))) km/h"
-        case .turn12:   "Exit gain\n+\(Int(max(m.pa.gain, m.pb.gain))) km/h"
-        }
-    }
+    private func dynamicMomentTile(_ moment: KeyMoment) -> some View {
+        let accent = moment.type.accent
+        let advName = moment.advantageDriverIndex.map { m.driver($0).last }
 
-    private func momentTile(_ k: FlowMoment) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            LinearGradient(colors: [k.accent.opacity(0.22), F1.surface], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Circle().fill(k.accent).frame(width: 64, height: 64).blur(radius: 24).offset(x: 18, y: 18)
+        return ZStack(alignment: .bottomTrailing) {
+            LinearGradient(colors: [accent.opacity(0.22), F1.surface], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Circle().fill(accent).frame(width: 64, height: 64).blur(radius: 24).offset(x: 18, y: 18)
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Image(systemName: k.icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(k.accent)
-                        .frame(width: 36, height: 36)
-                        .background(k.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                    Image(systemName: moment.type.icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 34, height: 34)
+                        .background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
                     Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.6))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
-                Spacer(minLength: 14)
-                Text(k.title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                    .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
-                Text(tileDetail(k)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
-                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading).padding(.top, 3)
+                Spacer(minLength: 10)
+                Text(moment.title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading)
+                Text(moment.shortDescription)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.top, 3)
+                if let advName {
+                    Text("Advantage: \(advName)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(accent)
+                        .padding(.top, 6)
+                }
             }
-            .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(12)
+            .frame(width: 175, height: 168, alignment: .topLeading)
         }
-        .frame(height: 156)
+        .frame(width: 175, height: 168)
         .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(k.accent.opacity(0.35), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(accent.opacity(0.35), lineWidth: 1))
     }
 }
 

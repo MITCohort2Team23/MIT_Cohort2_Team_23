@@ -62,20 +62,16 @@ struct TelemetryFlowView: View {
                         }
                     ).flowTransition()
                 }
-            case .moment(let kind):
-                if let m = model.matchup { momentScreen(kind, m).flowTransition() }
+            case .moment(let moment):
+                if let m = model.matchup { momentScreen(moment, m).flowTransition() }
             }
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.88), value: model.step)
     }
 
     @ViewBuilder
-    private func momentScreen(_ kind: FlowMoment, _ m: Matchup) -> some View {
-        switch kind {
-        case .straight: StraightMomentView(m: m, onBack: { model.step = .results }, onNext: { model.step = .moment(.turn11) })
-        case .turn11:   TurnElevenView(m: m, onBack: { model.step = .results }, onNext: { model.step = .moment(.turn12) })
-        case .turn12:   TurnTwelveView(m: m, onBack: { model.step = .results }, onNext: { model.step = .results })
-        }
+    private func momentScreen(_ moment: KeyMoment, _ m: Matchup) -> some View {
+        DynamicMomentDetailView(moment: moment, matchup: m, onBack: { model.step = .results })
     }
 }
 

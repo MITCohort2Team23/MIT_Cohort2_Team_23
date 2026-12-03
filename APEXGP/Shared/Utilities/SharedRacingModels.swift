@@ -101,23 +101,63 @@ struct Race: Identifiable {
     let id: String
     let round: Int
     let circuit: GPCircuit
-    let date: Date                 // race start
+    let date: Date                 // race start (UTC)
+    var customSessions: [RaceSession]? = nil
     var isPast: Bool { date < .now }
     var sessions: [RaceSession] {
-        [("Practice 1", -2.1), ("Practice 2", -2.0 + 0.1), ("Qualifying", -1.0), ("Race", 0)]
+        if let customSessions { return customSessions }
+        return [("Practice 1", -2.145), ("Practice 2", -2.0), ("Practice 3", -1.104), ("Qualifying", -0.958), ("Race", 0)]
             .map { RaceSession(name: $0.0, date: date.addingTimeInterval($0.1 * 86_400)) }
     }
 }
 
 enum RaceCalendar {
+    private static func utcDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+        var comps = DateComponents()
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        comps.hour = hour
+        comps.minute = minute
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        return Calendar(identifier: .gregorian).date(from: comps) ?? .now
+    }
+
     static let all: [Race] = {
-        let offsets: [(String, Double)] = [
-            ("AUS", -63), ("CHN", -49), ("BHR", -35), ("IMO", -21), ("MON", -7),
-            ("MIA", 9), ("ITA", 23), ("SGP", 37)
+        let entries: [(round: Int, id: String, name: String, place: String, lengthM: Double, hex: String, date: Date, sessions: [RaceSession]?)] = [
+            (1,  "AUS", "Australian Grand Prix",          "Albert Park · Melbourne",           5278, "2B6CB0", utcDate(2026, 3, 8, 4, 0), nil),
+            (2,  "CHN", "Chinese Grand Prix",             "Shanghai International · China",    5451, "C0392B", utcDate(2026, 3, 15, 7, 0), nil),
+            (3,  "JPN", "Japanese Grand Prix",            "Suzuka · Japan",                    5807, "E8002D", utcDate(2026, 3, 29, 5, 0), nil),
+            (4,  "BHR", "Bahrain Grand Prix",             "Sakhir · Bahrain",                  5412, "D68910", utcDate(2026, 4, 12, 15, 0), nil),
+            (5,  "KSA", "Saudi Arabian Grand Prix",       "Jeddah Corniche · Saudi Arabia",    6174, "229971", utcDate(2026, 4, 19, 17, 0), nil),
+            (6,  "MIA", "Miami Grand Prix",               "Miami International · USA",         5412, "FF87BC", utcDate(2026, 5, 3, 20, 0), nil),
+            (7,  "CAN", "Canadian Grand Prix",            "Gilles-Villeneuve · Montreal",      4361, "C0392B", utcDate(2026, 5, 24, 18, 0), nil),
+            (8,  "MON", "Monaco Grand Prix",              "Monte Carlo · Monaco",              3337, "E8002D", utcDate(2026, 6, 7, 13, 0), nil),
+            (9,  "CAT", "Barcelona-Catalunya Grand Prix", "Montmeló · Spain",                  4657, "D68910", utcDate(2026, 6, 14, 13, 0), nil),
+            (10, "AUT", "Austrian Grand Prix",            "Red Bull Ring · Spielberg",         4318, "3671C6", utcDate(2026, 6, 28, 13, 0), nil),
+            (11, "GBR", "British Grand Prix",             "Silverstone · United Kingdom",      5891, "2B6CB0", utcDate(2026, 7, 5, 14, 0), nil),
+            (12, "BEL", "Belgian Grand Prix",             "Spa-Francorchamps · Belgium",       7004, "D68910", utcDate(2026, 7, 19, 13, 0), nil),
+            (13, "HUN", "Hungarian Grand Prix",           "Hungaroring · Budapest",            4381, "1E8449", utcDate(2026, 7, 26, 13, 0), nil),
+            (14, "NED", "Dutch Grand Prix",               "Zandvoort · Netherlands",           4259, "FF8000", utcDate(2026, 8, 23, 13, 0), nil),
+            (15, "ITA", "Italian Grand Prix",             "Monza · Italy",                     5793, "1E8449", utcDate(2026, 9, 6, 13, 0), nil),
+            (16, "MAD", "Spanish Grand Prix",             "Madrid · Spain",                    5470, "C0392B", utcDate(2026, 9, 13, 13, 0), nil),
+            (17, "AZE", "Azerbaijan Grand Prix",          "Baku City Circuit · Azerbaijan",    6003, "27F4D2", utcDate(2026, 9, 26, 11, 0), nil),
+            (18, "SGP", "Singapore Grand Prix",           "Marina Bay · Singapore",            4940, "C040FF", utcDate(2026, 10, 11, 12, 0), nil),
+            (19, "USA", "United States Grand Prix",       "COTA · Austin, USA",                5513, "3671C6", utcDate(2026, 10, 25, 19, 0), nil),
+            (20, "MEX", "Mexico City Grand Prix",         "Hermanos Rodríguez · Mexico",       4304, "1E8449", utcDate(2026, 11, 1, 20, 0), nil),
+            (21, "BRA", "São Paulo Grand Prix",           "Interlagos · Brazil",               4309, "52E252", utcDate(2026, 11, 8, 17, 0), nil),
+            (22, "LVG", "Las Vegas Grand Prix",           "Las Vegas Strip · USA",             6201, "E8002D", utcDate(2026, 11, 22, 4, 0), nil),
+            (23, "ABU", "Abu Dhabi Grand Prix",           "Yas Marina · UAE",                  5281, "27F4D2", utcDate(2026, 12, 6, 13, 0), [
+                RaceSession(name: "Practice 1", date: utcDate(2026, 12, 4, 9, 30)),
+                RaceSession(name: "Practice 2", date: utcDate(2026, 12, 4, 13, 0)),
+                RaceSession(name: "Practice 3", date: utcDate(2026, 12, 5, 10, 30)),
+                RaceSession(name: "Qualifying", date: utcDate(2026, 12, 5, 14, 0)),
+                RaceSession(name: "Race",       date: utcDate(2026, 12, 6, 13, 0))
+            ])
         ]
-        return offsets.enumerated().map { i, o in
-            Race(id: o.0, round: i + 1, circuit: .named(o.0),
-                 date: Date.now.addingTimeInterval(o.1 * 86_400 + 3_600 * 14))
+        return entries.map { e in
+            let circuit = GPCircuit(id: e.id, name: e.name, place: e.place, lengthM: e.lengthM, tint: Color(hex: e.hex), pts: [])
+            return Race(id: e.id, round: e.round, circuit: circuit, date: e.date, customSessions: e.sessions)
         }
     }()
     static var next: Race? { all.first { !$0.isPast } }
@@ -157,11 +197,24 @@ extension GPCircuit {
         switch id {
         case "AUS": return "🇦🇺"
         case "CHN": return "🇨🇳"
+        case "JPN": return "🇯🇵"
         case "BHR": return "🇧🇭"
-        case "ITA", "IMO": return "🇮🇹"
-        case "SGP": return "🇸🇬"
-        case "MIA": return "🇺🇸"
+        case "KSA": return "🇸🇦"
+        case "MIA", "USA", "LVG": return "🇺🇸"
+        case "CAN": return "🇨🇦"
         case "MON": return "🇲🇨"
+        case "CAT", "MAD": return "🇪🇸"
+        case "AUT": return "🇦🇹"
+        case "GBR": return "🇬🇧"
+        case "BEL": return "🇧🇪"
+        case "HUN": return "🇭🇺"
+        case "NED": return "🇳🇱"
+        case "ITA", "IMO": return "🇮🇹"
+        case "AZE": return "🇦🇿"
+        case "SGP": return "🇸🇬"
+        case "MEX": return "🇲🇽"
+        case "BRA": return "🇧🇷"
+        case "ABU": return "🇦🇪"
         default:    return "🏁"
         }
     }

@@ -36,6 +36,7 @@ enum AppTab: CaseIterable {
 
 struct RootTabView: View {
     @State private var tab: AppTab = .home
+    @State private var swipeForward: Bool = true
     /// Single shared circuit selection across Telemetry and TryOn.
     @State private var circuitSelection: SharedCircuitSelection
     /// Owned here so the telemetry flow keeps its place when you switch tabs.
@@ -60,16 +61,54 @@ struct RootTabView: View {
             case .home:
                 HomeView(onOpenTelemetry: {
                     telemetry.open(DemoMatchup.shared)
+                    swipeForward = true
                     tab = .telemetry
                 })
+                .transition(.asymmetric(
+                    insertion: .move(edge: swipeForward ? .trailing : .leading),
+                    removal: .move(edge: swipeForward ? .leading : .trailing)
+                ))
             case .telemetry:
                 TelemetryFlowView(model: telemetry)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: swipeForward ? .trailing : .leading),
+                        removal: .move(edge: swipeForward ? .leading : .trailing)
+                    ))
             case .tryon:
                 TryOnFlowView(store: tryOnStore)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: swipeForward ? .trailing : .leading),
+                        removal: .move(edge: swipeForward ? .leading : .trailing)
+                    ))
             case .standings:
                 StandingsView(store: standingsStore)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: swipeForward ? .trailing : .leading),
+                        removal: .move(edge: swipeForward ? .leading : .trailing)
+                    ))
             }
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30, coordinateSpace: .local)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
+                    let tabs = AppTab.allCases
+                    guard let currentIdx = tabs.firstIndex(of: tab) else { return }
+                    if dx > 60, currentIdx + 1 < tabs.count {
+                        swipeForward = true
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) {
+                            tab = tabs[currentIdx + 1]
+                        }
+                    } else if dx < -60, currentIdx - 1 >= 0 {
+                        swipeForward = false
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) {
+                            tab = tabs[currentIdx - 1]
+                        }
+                    }
+                }
+        )
         .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
         .sensoryFeedback(.impact(weight: .light), trigger: tab)
     }

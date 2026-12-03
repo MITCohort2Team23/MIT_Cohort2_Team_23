@@ -4,14 +4,14 @@ import SwiftUI
 
 struct ScheduleView: View {
     enum Filter: String, CaseIterable {
-        case all = "All"
         case upcoming = "Upcoming"
         case completed = "Completed"
     }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var filter: Filter = .all
+    @State private var filter: Filter = .upcoming
     @State private var expanded: String? = RaceCalendar.next?.id
+    @State private var selectedResultRace: Race? = nil
     @State private var appeared = false
     @Namespace private var ns
 
@@ -51,7 +51,7 @@ struct ScheduleView: View {
 
                     filterTabs.reveal(appeared, 1)
 
-                    if filter == .all || filter == .upcoming {
+                    if filter == .upcoming {
                         sectionHeader(title: "UPCOMING RACES", count: upcomingRaces.count)
                         if upcomingRaces.isEmpty {
                             emptyText("No upcoming races remaining in this calendar.")
@@ -64,7 +64,7 @@ struct ScheduleView: View {
                         }
                     }
 
-                    if filter == .all || filter == .completed {
+                    if filter == .completed {
                         sectionHeader(title: "COMPLETED RACES", count: completedRaces.count)
                         if completedRaces.isEmpty {
                             emptyText("No completed races yet.")
@@ -83,18 +83,25 @@ struct ScheduleView: View {
             }
         }
         .onAppear { appeared = true }
+        .fullScreenCover(item: $selectedResultRace) { race in
+            ScheduleRaceResultView(race: race)
+        }
     }
 
     private func raceCard(_ race: Race) -> some View {
         RaceRow(
             race: race,
             isOpen: expanded == race.id,
-            isNext: race.id == RaceCalendar.next?.id
-        ) {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                expanded = expanded == race.id ? nil : race.id
-            }
-        }
+            isNext: race.id == RaceCalendar.next?.id,
+            onTap: {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    expanded = expanded == race.id ? nil : race.id
+                }
+            },
+            onSeeResult: race.isPast ? {
+                selectedResultRace = race
+            } : nil
+        )
     }
 
     private func sectionHeader(title: String, count: Int) -> some View {
@@ -148,6 +155,7 @@ struct RaceRow: View {
     let isOpen: Bool
     let isNext: Bool
     let onTap: () -> Void
+    var onSeeResult: (() -> Void)? = nil
 
     private static let istTimeZone = TimeZone(identifier: "Asia/Kolkata") ?? TimeZone(secondsFromGMT: 19_800)!
 
@@ -224,6 +232,24 @@ struct RaceRow: View {
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundStyle(F1.muted)
                         }
+                    }
+
+                    if let onSeeResult, race.isPast {
+                        HButton(feedback: .selection, action: onSeeResult) {
+                            HStack {
+                                Text("See Result")
+                                    .font(.system(size: 12, weight: .bold))
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(F1.red.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(F1.red.opacity(0.45), lineWidth: 1))
+                        }
+                        .buttonStyle(PressStyle())
+                        .padding(.top, 4)
                     }
                 }
                 .padding(.horizontal, 14).padding(.bottom, 14)

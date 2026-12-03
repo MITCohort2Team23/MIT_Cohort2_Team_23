@@ -16,6 +16,11 @@ enum F1 {
     static let gold       = Color(hex: "FFD700")
     static let bronze     = Color(hex: "CD7F32")
 
+    // Simulation HUD & upgraded TryOn card tokens
+    static let hudBackground = Color(hex: "15151E")
+    static let hudCard       = Color(hex: "1F1F2A")
+    static let racingRed     = Color(hex: "E10600")
+
     static let redGradient = LinearGradient(colors: [red, darkRed], startPoint: .top, endPoint: .bottom)
     static let fadeWhite = LinearGradient(colors: [.white, .white.opacity(0.55)],
                                           startPoint: .top, endPoint: .bottom)

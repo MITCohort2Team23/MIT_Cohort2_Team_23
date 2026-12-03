@@ -298,10 +298,21 @@ struct RaceStrategy: Equatable {
     }
 }
 
+// MARK: - Simulation Phase
+
+enum TryOnSimPhase: Equatable {
+    case ready
+    case countdown(lit: Int)
+    case lightsOut
+    case running
+    case finished
+}
+
 // MARK: - Camera Mode
 
 enum RaceCameraMode: String, CaseIterable, Identifiable, Equatable {
     case chase     = "Chase"
+    case onboard   = "Onboard"
     case trackside = "Trackside"
     case top       = "Top View"
 
@@ -310,6 +321,7 @@ enum RaceCameraMode: String, CaseIterable, Identifiable, Equatable {
     var icon: String {
         switch self {
         case .chase:     return "car.rear.fill"
+        case .onboard:   return "camera.fill"
         case .trackside: return "video.fill"
         case .top:       return "map.fill"
         }

@@ -59,8 +59,8 @@ struct GridRivalsStrategyView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.10), lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(circuit.flag)
+                HStack(spacing: 8) {
+                    CountryCodeBadge(code: circuit.countryCode)
                     Text(circuit.grandPrixName)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)

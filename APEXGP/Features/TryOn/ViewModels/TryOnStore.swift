@@ -29,6 +29,11 @@ final class TryOnStore {
     var raceState: RaceState
     var raceResult: RaceResult?
     var cameraMode: RaceCameraMode = .chase
+    var simPhase: TryOnSimPhase = .ready
+
+    var isImmersive: Bool {
+        step == .raceSimulation || (step == .gridRivals && gridRivalsStore.step == .raceSimulation)
+    }
 
     // Reaction Rush persistence
     var reactionBestMs: Int?
@@ -42,6 +47,7 @@ final class TryOnStore {
     private var userPitBonusSeconds: Double = 0
     private var acknowledgedPitLaps: Set<Int> = []
     private var simTask: Task<Void, Never>?
+    private var countdownTask: Task<Void, Never>?
 
     private let reactionBestKey = "f1_tryon_reaction_best_ms_v1"
 
@@ -63,12 +69,14 @@ final class TryOnStore {
 
     func backToHome() {
         stopSimulationLoop()
+        cancelCountdown()
         gridRivalsStore.stopSimulationLoop()
         step = .home
     }
 
     func openCircuitSelect() {
         stopSimulationLoop()
+        cancelCountdown()
         step = .circuitSelect
     }
 
@@ -129,8 +137,13 @@ final class TryOnStore {
 
     // MARK: - Race Simulation Lifecycle
 
+    func quickStartSimulation() {
+        startRace()
+    }
+
     func startRace() {
         stopSimulationLoop()
+        cancelCountdown()
         raceResult = nil
         raceClockSeconds = 0
         userPitBonusSeconds = 0
@@ -152,12 +165,63 @@ final class TryOnStore {
             botStrategy: botStrategy
         )
         timeline = simTimeline
-        raceState = RaceState.initial(circuit: selectedCircuit, strategy: strategy)
+        var initial = RaceState.initial(circuit: selectedCircuit, strategy: strategy)
+        initial.statusBanner = "ON THE GRID · Tap START to go racing"
+        raceState = initial
+        simPhase = .ready
         step = .raceSimulation
-        startSimulationLoop()
+    }
+
+    func beginSimulation() {
+        guard simPhase == .ready else { return }
+        cancelCountdown()
+        countdownTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for lit in 1...5 {
+                if Task.isCancelled { return }
+                self.simPhase = .countdown(lit: lit)
+                try? await Task.sleep(for: .milliseconds(700))
+                if Task.isCancelled { return }
+            }
+            let randomHoldMs = Int.random(in: 400...1200)
+            try? await Task.sleep(for: .milliseconds(randomHoldMs))
+            if Task.isCancelled { return }
+            self.simPhase = .lightsOut
+            self.raceState.statusBanner = "LIGHTS OUT! Away we go at \(self.selectedCircuit.grandPrixName)"
+            self.startSimulationLoop()
+            try? await Task.sleep(for: .milliseconds(900))
+            if Task.isCancelled { return }
+            if self.simPhase == .lightsOut {
+                self.simPhase = .running
+            }
+        }
+    }
+
+    func restartSimulation() {
+        stopSimulationLoop()
+        cancelCountdown()
+        let prevSpeed = raceState.speedMultiplier
+        raceResult = nil
+        raceClockSeconds = 0
+        userPitBonusSeconds = 0
+        acknowledgedPitLaps = []
+
+        let botStrategy = selectedCircuit.defaultBotStrategy
+        let simTimeline = TryOnRaceEngine.simulate(
+            circuit: selectedCircuit,
+            userStrategy: strategy,
+            botStrategy: botStrategy
+        )
+        timeline = simTimeline
+        var initial = RaceState.initial(circuit: selectedCircuit, strategy: strategy)
+        initial.speedMultiplier = prevSpeed
+        raceState = initial
+        simPhase = .ready
+        beginSimulation()
     }
 
     func togglePause() {
+        guard simPhase == .running || simPhase == .lightsOut else { return }
         raceState.isPaused.toggle()
     }
 
@@ -186,19 +250,23 @@ final class TryOnStore {
     func skipToFinish() {
         guard let timeline else { return }
         stopSimulationLoop()
+        cancelCountdown()
         let finishClock = max(timeline.userCumulative.last ?? 0, timeline.botCumulative.last ?? 0)
         raceClockSeconds = finishClock
         refreshRaceState()
+        simPhase = .finished
         completeRace()
     }
 
     func exitSimulationToSetup() {
         stopSimulationLoop()
+        cancelCountdown()
         step = .strategySetup
     }
 
     func rematch() {
         stopSimulationLoop()
+        cancelCountdown()
         raceResult = nil
         step = .strategySetup
     }
@@ -234,6 +302,7 @@ final class TryOnStore {
                     self.refreshRaceState()
 
                     if self.raceState.isFinished {
+                        self.simPhase = .finished
                         self.stopSimulationLoop()
                         try? await Task.sleep(nanoseconds: 900_000_000)
                         if !Task.isCancelled {
@@ -244,6 +313,11 @@ final class TryOnStore {
                 }
             }
         }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
     }
 
     private func stopSimulationLoop() {

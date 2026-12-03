@@ -28,7 +28,11 @@ struct TryOnFlowView: View {
             case .strategySetup:
                 StrategySetupView(store: store).flowTransition()
             case .raceSimulation:
-                RaceSimulationView(store: store).flowTransition()
+                RaceSimulationView(store: store)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 1.06)),
+                        removal: .opacity
+                    ))
             case .raceDebrief:
                 RaceDebriefView(store: store).flowTransition()
             case .gridRivals:

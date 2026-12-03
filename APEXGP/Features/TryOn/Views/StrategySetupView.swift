@@ -70,8 +70,8 @@ struct StrategySetupView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.10), lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(circuit.flag)
+                HStack(spacing: 8) {
+                    CountryCodeBadge(code: circuit.countryCode)
                     Text(circuit.grandPrixName)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
@@ -262,14 +262,7 @@ struct StrategySetupView: View {
                                 }
                             } label: {
                                 HStack(spacing: 6) {
-                                    ZStack {
-                                        Circle()
-                                            .stroke(compound.color, lineWidth: 2.5)
-                                            .frame(width: 18, height: 18)
-                                        Text(compound.shortCode)
-                                            .font(.system(size: 9, weight: .black))
-                                            .foregroundStyle(compound.color)
-                                    }
+                                    TyreCompoundBadge(compound: compound, size: 20)
                                     Text(compound.name)
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(selected ? .white : F1.muted)

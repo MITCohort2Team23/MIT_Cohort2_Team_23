@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct HomeView: View {
+    @Bindable var tryOnStore: TryOnStore
     var onOpenTelemetry: () -> Void = {}
+    var onStartSimulation: () -> Void = {}
 
     @AppStorage("userName") private var userName = "Ameya"
     @State private var showSchedule = false
@@ -31,6 +33,7 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 24) {
                         header
                         nextRaceSection
+                        raceSimulationWidget
                         favouriteSection
                         newsSection
                     }
@@ -150,6 +153,101 @@ struct HomeView: View {
             Circle().fill(.white).frame(width: 5, height: 5)
         }
         .offset(y: -9)
+    }
+
+    // MARK: race simulation widget
+
+    private var raceSimulationWidget: some View {
+        let circuit = tryOnStore.selectedCircuit
+        let stints = tryOnStore.strategy.stints(totalLaps: circuit.totalLaps)
+
+        return HButton(action: onStartSimulation) {
+            ZStack(alignment: .leading) {
+                F1.hudBackground
+
+                CarShowcaseView(compound: tryOnStore.strategy.stintCompounds.first ?? .soft)
+                    .frame(height: 196)
+                    .offset(x: 54, y: 12)
+
+                LinearGradient(
+                    colors: [
+                        F1.hudBackground.opacity(0.95),
+                        F1.hudBackground.opacity(0.72),
+                        F1.hudBackground.opacity(0.15)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .allowsHitTesting(false)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("FULL-SCREEN 3D RACE")
+                            .font(.system(size: 9, weight: .black))
+                            .tracking(1.4)
+                    }
+                    .foregroundStyle(F1.racingRed)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(F1.racingRed.opacity(0.16), in: Capsule())
+                    .overlay(Capsule().stroke(F1.racingRed.opacity(0.45), lineWidth: 1))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("RACE SIMULATION")
+                            .font(.system(size: 22, weight: .black))
+                            .foregroundStyle(.white)
+                        Text("Race your current strategy at \(circuit.grandPrixName)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .frame(maxWidth: 215, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 10) {
+                        HStack(spacing: 4) {
+                            ForEach(stints) { stint in
+                                TyreCompoundBadge(compound: stint.compound, size: 22)
+                            }
+                        }
+
+                        Spacer()
+
+                        HStack(spacing: 5) {
+                            Image(systemName: "flag.checkered")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("START SIMULATION")
+                                .font(.system(size: 10, weight: .black))
+                                .tracking(0.8)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(F1.racingRed, in: Capsule())
+                        .shadow(color: F1.racingRed.opacity(0.55), radius: 8)
+                    }
+                }
+                .padding(18)
+            }
+            .frame(height: 196)
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24)
+                    .stroke(
+                        LinearGradient(
+                            colors: [F1.racingRed.opacity(0.65), .white.opacity(0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.2
+                    )
+            )
+            .shadow(color: F1.racingRed.opacity(0.20), radius: 16, y: 6)
+        }
+        .buttonStyle(PressStyle())
     }
 
     // MARK: favourite driver

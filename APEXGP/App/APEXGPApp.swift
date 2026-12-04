@@ -62,10 +62,17 @@ struct RootTabView: View {
 
             switch tab {
             case .home:
-                HomeView(onOpenTelemetry: {
-                    telemetry.open(DemoMatchup.shared)
-                    tab = .telemetry
-                })
+                HomeView(
+                    tryOnStore: tryOnStore,
+                    onOpenTelemetry: {
+                        telemetry.open(DemoMatchup.shared)
+                        tab = .telemetry
+                    },
+                    onStartSimulation: {
+                        tryOnStore.quickStartSimulation()
+                        tab = .tryon
+                    }
+                )
             case .telemetry:
                 TelemetryFlowView(model: telemetry)
             case .tryon:

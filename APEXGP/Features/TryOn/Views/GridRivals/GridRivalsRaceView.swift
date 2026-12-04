@@ -24,8 +24,15 @@ struct GridRivalsRaceView: View {
     var body: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
+            let isEngineer = store.simulationViewMode == .engineer
+            let monitorH: CGFloat = isLandscape ? min(156, max(116, geo.size.height * 0.42)) : 152
+            let monitorW: CGFloat = isLandscape
+                ? max(180, (geo.size.width - 30) * 0.5)
+                : max(200, geo.size.width - 28)
+            let monitorTop: CGFloat = isLandscape ? 46 : 92
+            let monitorLeading: CGFloat = isLandscape ? 10 : 14
 
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 F1.hudBackground.ignoresSafeArea()
 
                 if !store.trackSpline.isUsable {
@@ -38,12 +45,49 @@ struct GridRivalsRaceView: View {
                         }
                     )
                 } else {
-                    fullScreenViewport(isLandscape: isLandscape)
-                    vignetteOverlay(isLandscape: isLandscape)
-                    hudOverlay(isLandscape: isLandscape)
+                    if isEngineer {
+                        RaceEngineerView(
+                            adapter: .multiplayer(store),
+                            isLandscape: isLandscape,
+                            cameraMonitorHeight: monitorH
+                        )
+                        .transition(.opacity)
+                    }
 
-                    if state.isFinished {
-                        chequeredFlagOverlay(isLandscape: isLandscape)
+                    // Single structurally-stable RealityView: full-screen in Race mode, docked live camera monitor in Engineer mode
+                    fullScreenViewport(isLandscape: isLandscape)
+                        .frame(
+                            width: isEngineer ? monitorW : nil,
+                            height: isEngineer ? monitorH : nil
+                        )
+                        .frame(
+                            maxWidth: isEngineer ? nil : .infinity,
+                            maxHeight: isEngineer ? nil : .infinity
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: isEngineer ? 14 : 0))
+                        .overlay {
+                            if isEngineer {
+                                LiveCameraMonitorBezel(
+                                    cameraMode: store.cameraMode,
+                                    lightingStyle: store.lightingStyle,
+                                    onSelectCamera: { store.setCameraMode($0) },
+                                    onCycleLighting: { store.cycleLightingStyle() },
+                                    onExpandToRace: { store.setSimulationViewMode(.race) }
+                                )
+                            }
+                        }
+                        .padding(.top, isEngineer ? monitorTop : 0)
+                        .padding(.leading, isEngineer ? monitorLeading : 0)
+                        .ignoresSafeArea(isEngineer ? [] : .all)
+
+                    if !isEngineer {
+                        vignetteOverlay(isLandscape: isLandscape)
+                        hudOverlay(isLandscape: isLandscape)
+
+                        if state.isFinished {
+                            chequeredFlagOverlay(isLandscape: isLandscape)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
 
                     if !sceneReady {
@@ -67,6 +111,7 @@ struct GridRivalsRaceView: View {
                 }
             }
             .animation(.spring(response: 0.38, dampingFraction: 0.88), value: isLandscape)
+            .animation(.spring(response: 0.32, dampingFraction: 0.90), value: store.simulationViewMode)
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
@@ -98,12 +143,14 @@ struct GridRivalsRaceView: View {
                 circuit: circuit,
                 spline: store.trackSpline,
                 drivers: store.drivers,
-                initialState: state
+                initialState: state,
+                lightingStyle: store.lightingStyle
             )
             sceneController.updateMultiplayer(
                 state: store.raceState,
                 cameraMode: store.cameraMode,
-                isLandscape: isLandscape
+                isLandscape: isLandscape,
+                lightingStyle: store.lightingStyle
             )
             Task { @MainActor in
                 sceneReady = true
@@ -113,19 +160,42 @@ struct GridRivalsRaceView: View {
             sceneController.updateMultiplayer(
                 state: store.raceState,
                 cameraMode: store.cameraMode,
-                isLandscape: isLandscape
+                isLandscape: isLandscape,
+                lightingStyle: store.lightingStyle
             )
         }
         .id(reloadToken)
-        .ignoresSafeArea()
         .onChange(of: store.raceState) { _, newState in
-            sceneController.updateMultiplayer(state: newState, cameraMode: store.cameraMode, isLandscape: isLandscape)
+            sceneController.updateMultiplayer(
+                state: newState,
+                cameraMode: store.cameraMode,
+                isLandscape: isLandscape,
+                lightingStyle: store.lightingStyle
+            )
         }
         .onChange(of: store.cameraMode) { _, newMode in
-            sceneController.updateMultiplayer(state: store.raceState, cameraMode: newMode, isLandscape: isLandscape)
+            sceneController.updateMultiplayer(
+                state: store.raceState,
+                cameraMode: newMode,
+                isLandscape: isLandscape,
+                lightingStyle: store.lightingStyle
+            )
         }
         .onChange(of: isLandscape) { _, landscape in
-            sceneController.updateMultiplayer(state: store.raceState, cameraMode: store.cameraMode, isLandscape: landscape)
+            sceneController.updateMultiplayer(
+                state: store.raceState,
+                cameraMode: store.cameraMode,
+                isLandscape: landscape,
+                lightingStyle: store.lightingStyle
+            )
+        }
+        .onChange(of: store.lightingStyle) { _, style in
+            sceneController.updateMultiplayer(
+                state: store.raceState,
+                cameraMode: store.cameraMode,
+                isLandscape: isLandscape,
+                lightingStyle: style
+            )
         }
     }
 
@@ -163,8 +233,20 @@ struct GridRivalsRaceView: View {
     }
 
     private var portraitHUDOverlay: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             topHUDRow
+            HStack(spacing: 8) {
+                SimulationModeSwitcher(
+                    selected: store.simulationViewMode,
+                    compact: true,
+                    onSelect: { store.setSimulationViewMode($0) }
+                )
+                LightingTogglePill(
+                    style: store.lightingStyle,
+                    compact: true,
+                    onTap: { store.cycleLightingStyle() }
+                )
+            }
             midHUDRow(compact: false)
             Spacer(minLength: 8)
             bottomHUDCluster
@@ -187,8 +269,20 @@ struct GridRivalsRaceView: View {
     }
 
     private var landscapeTopHUDRow: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 6) {
             exitButton(compact: true)
+
+            SimulationModeSwitcher(
+                selected: store.simulationViewMode,
+                compact: true,
+                onSelect: { store.setSimulationViewMode($0) }
+            )
+
+            LightingTogglePill(
+                style: store.lightingStyle,
+                compact: true,
+                onTap: { store.cycleLightingStyle() }
+            )
 
             Spacer(minLength: 4)
 

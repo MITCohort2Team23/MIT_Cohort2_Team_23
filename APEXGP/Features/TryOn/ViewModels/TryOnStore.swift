@@ -29,7 +29,24 @@ final class TryOnStore {
     var raceState: RaceState
     var raceResult: RaceResult?
     var cameraMode: RaceCameraMode = .chase
+    var simulationViewMode: SimulationViewMode = .race
+    var lightingStyle: RaceEnvironmentStyle = .day
+    var paceMode: PaceMode = .balanced
     var simPhase: TryOnSimPhase = .ready
+
+    /// Live motorsport engineering telemetry derived directly from the active simulation.
+    var engineerSnapshot: RaceEngineerSnapshot {
+        RaceEngineerCalculator.snapshot(
+            raceClockSeconds: raceClockSeconds,
+            raceState: raceState,
+            timeline: timeline,
+            circuit: selectedCircuit,
+            strategy: strategy,
+            spline: trackSpline,
+            userPitBonusSeconds: userPitBonusSeconds,
+            paceMode: paceMode
+        )
+    }
 
     var isImmersive: Bool {
         step == .raceSimulation || (step == .gridRivals && gridRivalsStore.step == .raceSimulation)
@@ -58,6 +75,7 @@ final class TryOnStore {
         self.cachedSplineCircuitID = initialCircuit.id
         self.cachedTrackSpline = TrackSpline.build(for: initialCircuit)
         self.strategy = initialStrategy
+        self.lightingStyle = RaceEnvironmentStyle(weather: initialCircuit.weather)
         self.raceState = RaceState.initial(circuit: initialCircuit, strategy: initialStrategy)
         self.gridRivalsStore = GridRivalsStore(circuitSelection: circuitSelection)
 
@@ -93,6 +111,7 @@ final class TryOnStore {
         cachedSplineCircuitID = circuit.id
         cachedTrackSpline = TrackSpline.build(for: circuit)
         strategy = RaceStrategy.defaultStrategy(pitStops: strategy.pitStopCount, totalLaps: circuit.totalLaps)
+        lightingStyle = RaceEnvironmentStyle(weather: circuit.weather)
         raceResult = nil
         step = .strategySetup
     }
@@ -149,6 +168,8 @@ final class TryOnStore {
         userPitBonusSeconds = 0
         acknowledgedPitLaps = []
         cameraMode = .chase
+        simulationViewMode = .race
+        paceMode = .balanced
 
         if strategy.pitLaps.contains(where: { $0 >= selectedCircuit.totalLaps }) {
             strategy = RaceStrategy(
@@ -205,6 +226,7 @@ final class TryOnStore {
         raceClockSeconds = 0
         userPitBonusSeconds = 0
         acknowledgedPitLaps = []
+        paceMode = .balanced
 
         let botStrategy = selectedCircuit.defaultBotStrategy
         let simTimeline = TryOnRaceEngine.simulate(
@@ -237,6 +259,114 @@ final class TryOnStore {
 
     func setCameraMode(_ mode: RaceCameraMode) {
         cameraMode = mode
+    }
+
+    func setSimulationViewMode(_ mode: SimulationViewMode) {
+        simulationViewMode = mode
+    }
+
+    func setLightingStyle(_ style: RaceEnvironmentStyle) {
+        lightingStyle = style
+    }
+
+    func cycleLightingStyle() {
+        lightingStyle = lightingStyle.next
+    }
+
+    func setPaceMode(_ mode: PaceMode) {
+        guard paceMode != mode else { return }
+        paceMode = mode
+        respliceUserTimelineFromCurrentLap()
+    }
+
+    /// Pit-wall call: schedule/force a pit stop at the end of the current lap onto `nextCompound`.
+    func callPitThisLap(compound nextCompound: TyreCompound) {
+        guard !raceState.isFinished, !raceState.isPittingUser else { return }
+        let targetLap = min(selectedCircuit.totalLaps - 1, max(1, raceState.currentLap))
+        guard targetLap < selectedCircuit.totalLaps else { return }
+
+        var updated = strategy
+        if let existingIdx = updated.pitLaps.firstIndex(where: { $0 >= targetLap }) {
+            updated.pitLaps[existingIdx] = targetLap
+            let stintIdx = existingIdx + 1
+            if stintIdx < updated.stintCompounds.count {
+                updated.stintCompounds[stintIdx] = nextCompound
+            }
+        } else {
+            updated.pitStopCount += 1
+            updated.pitLaps.append(targetLap)
+            updated.stintCompounds.append(nextCompound)
+        }
+        updated.pitLaps.sort()
+        strategy = updated
+        acknowledgedPitLaps.insert(targetLap)
+        respliceUserTimelineFromCurrentLap()
+    }
+
+    /// Applies one of the live Engineer alternative strategies mid-race.
+    func applyAlternativeStrategy(_ option: AlternativeStrategyOption) {
+        guard !raceState.isFinished else { return }
+        let currentLap = raceState.currentLap
+        var updated = strategy
+
+        switch option.action {
+        case .shiftNextPit(let toLap):
+            if let idx = updated.pitLaps.firstIndex(where: { $0 >= currentLap }) {
+                updated.pitLaps[idx] = max(currentLap, min(selectedCircuit.totalLaps - 1, toLap))
+            }
+        case .swapNextCompound(let compound):
+            if let idx = updated.pitLaps.firstIndex(where: { $0 >= currentLap }) {
+                let stintIdx = idx + 1
+                if stintIdx < updated.stintCompounds.count {
+                    updated.stintCompounds[stintIdx] = compound
+                }
+            }
+        case .addExtraStop(let atLap, let compound):
+            let clamped = max(currentLap, min(selectedCircuit.totalLaps - 1, atLap))
+            if !updated.pitLaps.contains(clamped) {
+                updated.pitStopCount += 1
+                updated.pitLaps.append(clamped)
+                updated.pitLaps.sort()
+                updated.stintCompounds.append(compound)
+            }
+        }
+
+        strategy = updated
+        respliceUserTimelineFromCurrentLap()
+    }
+
+    /// Seamlessly recomputes remaining user lap times from `currentLap` forward without resetting elapsed time.
+    private func respliceUserTimelineFromCurrentLap() {
+        guard let existing = timeline else { return }
+        let seed = selectedCircuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } + 17
+        let freshLaps = TryOnRaceEngine.computeLapTimes(
+            circuit: selectedCircuit,
+            strategy: strategy,
+            seed: seed,
+            paceOffset: paceMode.lapTimeDeltaSeconds
+        )
+
+        let keepCount = max(0, min(existing.userLapTimes.count, raceState.currentLap - 1))
+        var splicedLaps = Array(existing.userLapTimes.prefix(keepCount))
+        if keepCount < freshLaps.count {
+            splicedLaps.append(contentsOf: freshLaps[keepCount...])
+        }
+
+        var userCum = [0.0]
+        for lap in splicedLaps {
+            userCum.append((userCum.last ?? 0.0) + lap)
+        }
+
+        timeline = SimulatedTimeline(
+            circuit: existing.circuit,
+            userStrategy: strategy,
+            botStrategy: existing.botStrategy,
+            userLapTimes: splicedLaps,
+            botLapTimes: existing.botLapTimes,
+            userCumulative: userCum,
+            botCumulative: existing.botCumulative
+        )
+        refreshRaceState()
     }
 
     func triggerPitNow() {
@@ -290,15 +420,15 @@ final class TryOnStore {
     private func startSimulationLoop() {
         stopSimulationLoop()
         simTask = Task { @MainActor [weak self] in
-            // ~60 FPS tick; 1x speed runs ~12 real seconds per lap for realistic 3D driving pace
-            let tickNanoseconds: UInt64 = 16_666_667
+            // 20 Hz SwiftUI state updates (3x less UI layout overhead) while RealityKit interpolates smoothly at 60 FPS
+            let tickNanoseconds: UInt64 = 50_000_000
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: tickNanoseconds)
                 guard !Task.isCancelled, let self, self.timeline != nil else { return }
 
                 if !self.raceState.isPaused {
                     let simRate = self.selectedCircuit.baseLapTime / 12.0
-                    self.raceClockSeconds += (1.0 / 60.0) * simRate * self.raceState.speedMultiplier
+                    self.raceClockSeconds += (1.0 / 20.0) * simRate * self.raceState.speedMultiplier
                     self.refreshRaceState()
 
                     if self.raceState.isFinished {

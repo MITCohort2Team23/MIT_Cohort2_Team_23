@@ -32,6 +32,9 @@ struct StrategySetupView: View {
                 circuitOverviewCard
                     .reveal(appeared, 1)
 
+                lightingModeSection
+                    .reveal(appeared, 1)
+
                 pitStopsSection
                     .reveal(appeared, 2)
 
@@ -94,6 +97,46 @@ struct StrategySetupView: View {
         }
         .padding(14)
         .flowCard(radius: 18)
+    }
+
+    private var lightingModeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionTitle("TRACK TIME OF DAY")
+                Spacer()
+                Text(store.lightingStyle.displayName.uppercased())
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(store.lightingStyle.accentColor)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(RaceEnvironmentStyle.allCases) { style in
+                    let selected = store.lightingStyle == style
+                    HButton(feedback: .selection) {
+                        store.setLightingStyle(style)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: style.icon)
+                                .font(.system(size: 12, weight: .bold))
+                            Text(style.displayName)
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(selected ? .white : F1.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            selected ? style.accentColor.opacity(0.24) : F1.surface,
+                            in: RoundedRectangle(cornerRadius: 12)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(selected ? style.accentColor : .white.opacity(0.08), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+        }
     }
 
     private func metaPill(icon: String, text: String) -> some View {

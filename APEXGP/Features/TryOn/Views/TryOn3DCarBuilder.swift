@@ -55,6 +55,7 @@ struct CarLivery {
 final class CarRig {
     let root = Entity()
     private let chassisTiltNode = Entity()
+    private let frontWingNode = Entity()
     private var wheelSpinNodes: [Entity] = []
     private var sidewallRings: [ModelEntity] = []
     private var rainLightEntity: ModelEntity?
@@ -63,6 +64,7 @@ final class CarRig {
 
     init(livery: CarLivery, initialCompound: TyreCompound) {
         root.addChild(chassisTiltNode)
+        chassisTiltNode.addChild(frontWingNode)
         buildChassis(livery: livery)
         buildWheels()
         updateTyreCompound(initialCompound)
@@ -332,7 +334,7 @@ final class CarRig {
             chassisTiltNode.addChild(haloArm)
         }
 
-        // 3-Element Front Wing + Endplates
+        // 3-Element Front Wing + Endplates (parented to frontWingNode so crash damage can skew/droop it)
         let wingWidths: [Float] = [2.04, 1.98, 1.92]
         let wingZ: [Float] = [2.72, 2.54, 2.38]
         let wingY: [Float] = [0.10, 0.14, 0.18]
@@ -344,7 +346,7 @@ final class CarRig {
             )
             element.position = SIMD3<Float>(0, wingY[idx], wingZ[idx])
             element.orientation = simd_quatf(angle: -0.18 * Float(idx), axis: SIMD3<Float>(1, 0, 0))
-            chassisTiltNode.addChild(element)
+            frontWingNode.addChild(element)
         }
 
         for side in [-1.0 as Float, 1.0 as Float] {
@@ -353,7 +355,7 @@ final class CarRig {
                 materials: [bodyMat]
             )
             endplate.position = SIMD3<Float>(side * 1.03, 0.22, 2.54)
-            chassisTiltNode.addChild(endplate)
+            frontWingNode.addChild(endplate)
         }
 
         // Rear Wing: lower beam wing, mainplane, DRS upper flap, twin endplates
@@ -494,10 +496,24 @@ final class CarRig {
         }
     }
 
-    func applyPose(position: SIMD3<Float>, yaw: Float, pitch: Float, speedKmh: Int, dt: Float) {
+    func setFrontWingDamaged(_ damaged: Bool) {
+        if damaged {
+            frontWingNode.position = SIMD3<Float>(0.14, -0.05, -0.08)
+            frontWingNode.orientation =
+                simd_quatf(angle: 0.22, axis: SIMD3<Float>(0, 0, 1)) *
+                simd_quatf(angle: 0.16, axis: SIMD3<Float>(0, 1, 0))
+        } else {
+            frontWingNode.position = .zero
+            frontWingNode.orientation = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+        }
+    }
+
+    func applyPose(position: SIMD3<Float>, yaw: Float, pitch: Float, roll: Float = 0, speedKmh: Int, dt: Float) {
         root.position = position
         root.orientation = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
-        chassisTiltNode.orientation = simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
+        chassisTiltNode.orientation =
+            simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0)) *
+            simd_quatf(angle: roll, axis: SIMD3<Float>(0, 0, 1))
 
         let angularSpeed = Float(speedKmh) * 0.14
         wheelSpinAngle = (wheelSpinAngle + angularSpeed * dt).truncatingRemainder(dividingBy: .pi * 2)
@@ -526,11 +542,22 @@ final class RaceSceneController {
     private var cameraEntity: PerspectiveCamera?
     private var updateSubscription: EventSubscription?
 
+    // Live Day / Dusk / Night lighting handles
+    private var currentStyle: RaceEnvironmentStyle = .day
+    private var sunLight: DirectionalLight?
+    private var fillLight: DirectionalLight?
+    private var rimLight: DirectionalLight?
+    private var iblEntity: Entity?
+    private var skyDome: ModelEntity?
+    private var nightLights: [PointLight] = []
+
     // Smoothed camera & animation states
     private var smoothCameraPos = SIMD3<Float>(0, 8, -14)
     private var smoothLookTarget = SIMD3<Float>(0, 0, 0)
     private var smoothUserYaw: Float = 0
     private var smoothBotYaw: Float = 0
+    private var smoothUserProgress: Float = 0
+    private var smoothBotProgress: Float = 0
     private var prevUserSpeed: Int = 0
     private var prevBotSpeed: Int = 0
     private var hasInitializedCamera = false
@@ -539,6 +566,8 @@ final class RaceSceneController {
     // Multiplayer (Grid Rivals) state
     private var multiCars: [String: CarRig] = [:]
     private var smoothMultiYaws: [String: Float] = [:]
+    private var smoothMultiLanes: [String: Float] = [:]
+    private var smoothMultiProgress: [String: Float] = [:]
     private var prevMultiSpeeds: [String: Int] = [:]
     private var latestMultiState: GridRivalsRaceState?
 
@@ -547,7 +576,13 @@ final class RaceSceneController {
         updateSubscription = nil
     }
 
-    func setupScene(in content: RealityViewCameraContent, circuit: CircuitData, spline: TrackSpline, initialState: RaceState) {
+    func setupScene(
+        in content: RealityViewCameraContent,
+        circuit: CircuitData,
+        spline: TrackSpline,
+        initialState: RaceState,
+        lightingStyle: RaceEnvironmentStyle? = nil
+    ) {
         teardown()
         self.spline = spline
         self.latestState = initialState
@@ -555,13 +590,16 @@ final class RaceSceneController {
         self.hasInitializedCamera = false
         self.simClock = 0
 
-        let style = RaceEnvironmentStyle(weather: circuit.weather)
+        let style = lightingStyle ?? RaceEnvironmentStyle(weather: circuit.weather)
+        self.currentStyle = style
         let iblEntity = addLighting(content: content, spline: spline, style: style)
 
         let env = TryOn3DTrackBuilder.buildEnvironment(for: circuit, spline: spline, style: style)
         self.startLights = env.startLights
         self.pitCrew = env.pitCrew
         self.spareTyres = env.spareTyres
+        self.skyDome = env.skyDome
+        self.nightLights = env.nightLights
         if let iblEntity {
             env.root.components.set(ImageBasedLightReceiverComponent(imageBasedLight: iblEntity))
         }
@@ -594,11 +632,20 @@ final class RaceSceneController {
         }
     }
 
-    func update(state: RaceState, cameraMode: RaceCameraMode, introOrbit: Bool = false, isLandscape: Bool = false) {
+    func update(
+        state: RaceState,
+        cameraMode: RaceCameraMode,
+        introOrbit: Bool = false,
+        isLandscape: Bool = false,
+        lightingStyle: RaceEnvironmentStyle? = nil
+    ) {
         self.latestState = state
         self.cameraMode = cameraMode
         self.introOrbit = introOrbit
         self.isLandscape = isLandscape
+        if let lightingStyle, lightingStyle != currentStyle {
+            applyLightingStyle(lightingStyle)
+        }
     }
 
     func setupMultiplayerScene(
@@ -606,7 +653,8 @@ final class RaceSceneController {
         circuit: CircuitData,
         spline: TrackSpline,
         drivers: [GridRivalDriver],
-        initialState: GridRivalsRaceState
+        initialState: GridRivalsRaceState,
+        lightingStyle: RaceEnvironmentStyle? = nil
     ) {
         teardown()
         self.spline = spline
@@ -616,15 +664,20 @@ final class RaceSceneController {
         self.simClock = 0
         self.multiCars = [:]
         self.smoothMultiYaws = [:]
+        self.smoothMultiLanes = [:]
+        self.smoothMultiProgress = [:]
         self.prevMultiSpeeds = [:]
 
-        let style = RaceEnvironmentStyle(weather: circuit.weather)
+        let style = lightingStyle ?? RaceEnvironmentStyle(weather: circuit.weather)
+        self.currentStyle = style
         let iblEntity = addLighting(content: content, spline: spline, style: style)
 
         let env = TryOn3DTrackBuilder.buildEnvironment(for: circuit, spline: spline, style: style)
         self.startLights = env.startLights
         self.pitCrew = env.pitCrew
         self.spareTyres = env.spareTyres
+        self.skyDome = env.skyDome
+        self.nightLights = env.nightLights
         if let iblEntity {
             env.root.components.set(ImageBasedLightReceiverComponent(imageBasedLight: iblEntity))
         }
@@ -653,14 +706,60 @@ final class RaceSceneController {
         }
     }
 
-    func updateMultiplayer(state: GridRivalsRaceState, cameraMode: RaceCameraMode, introOrbit: Bool = false, isLandscape: Bool = false) {
+    func updateMultiplayer(
+        state: GridRivalsRaceState,
+        cameraMode: RaceCameraMode,
+        introOrbit: Bool = false,
+        isLandscape: Bool = false,
+        lightingStyle: RaceEnvironmentStyle? = nil
+    ) {
         self.latestMultiState = state
         self.cameraMode = cameraMode
         self.introOrbit = introOrbit
         self.isLandscape = isLandscape
+        if let lightingStyle, lightingStyle != currentStyle {
+            applyLightingStyle(lightingStyle)
+        }
     }
 
-    // MARK: - Shared Lighting & IBL
+    // MARK: - Shared Lighting & Live Day / Dusk / Night Switching
+
+    func applyLightingStyle(_ style: RaceEnvironmentStyle) {
+        currentStyle = style
+        if let skyDome {
+            TryOn3DTrackBuilder.applySkyMaterial(to: skyDome, style: style)
+        }
+
+        if let sun = sunLight {
+            switch style {
+            case .day:
+                sun.light.intensity = 2800
+                sun.light.color = UIColor(white: 0.99, alpha: 1.0)
+            case .dusk:
+                sun.light.intensity = 1850
+                sun.light.color = UIColor(red: 1.0, green: 0.84, blue: 0.68, alpha: 1.0)
+            case .night:
+                sun.light.intensity = 820
+                sun.light.color = UIColor(red: 0.72, green: 0.80, blue: 1.0, alpha: 1.0)
+            }
+        }
+        fillLight?.light.intensity = style == .night ? 680 : 1050
+        rimLight?.light.intensity = style == .night ? 520 : 700
+
+        for light in nightLights {
+            light.isEnabled = (style == .night || style == .dusk)
+            light.light.intensity = style == .night ? 56000 : (style == .dusk ? 26000 : 0)
+        }
+
+        if let iblEntity,
+           let skyCG = RaceTextureLibrary.skyCGImage(style: style),
+           let envRes = try? EnvironmentResource(equirectangular: skyCG, withName: "sky_\(style.rawValue)") {
+            iblEntity.components.set(ImageBasedLightComponent(
+                source: .single(envRes),
+                intensityExponent: style == .night ? -0.35 : 0.45
+            ))
+        }
+    }
 
     @discardableResult
     private func addLighting(
@@ -683,18 +782,21 @@ final class RaceSceneController {
         sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 90, depthBias: 2)
         sun.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(60, 110, 40), relativeTo: nil)
         content.add(sun)
+        self.sunLight = sun
 
-        let fillLight = DirectionalLight()
-        fillLight.light.intensity = style == .night ? 680 : 1050
-        fillLight.light.color = UIColor(red: 0.75, green: 0.82, blue: 1.0, alpha: 1.0)
-        fillLight.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(-70, 50, -60), relativeTo: nil)
-        content.add(fillLight)
+        let fill = DirectionalLight()
+        fill.light.intensity = style == .night ? 680 : 1050
+        fill.light.color = UIColor(red: 0.75, green: 0.82, blue: 1.0, alpha: 1.0)
+        fill.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(-70, 50, -60), relativeTo: nil)
+        content.add(fill)
+        self.fillLight = fill
 
-        let rimLight = DirectionalLight()
-        rimLight.light.intensity = style == .night ? 520 : 700
-        rimLight.light.color = UIColor(red: 1.0, green: 0.90, blue: 0.82, alpha: 1.0)
-        rimLight.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(0, 35, -95), relativeTo: nil)
-        content.add(rimLight)
+        let rim = DirectionalLight()
+        rim.light.intensity = style == .night ? 520 : 700
+        rim.light.color = UIColor(red: 1.0, green: 0.90, blue: 0.82, alpha: 1.0)
+        rim.look(at: spline.boundsCenter, from: spline.boundsCenter + SIMD3<Float>(0, 35, -95), relativeTo: nil)
+        content.add(rim)
+        self.rimLight = rim
 
         if let skyCG = RaceTextureLibrary.skyCGImage(style: style),
            let envRes = try? EnvironmentResource(equirectangular: skyCG, withName: "sky_\(style.rawValue)") {
@@ -704,6 +806,7 @@ final class RaceSceneController {
                 intensityExponent: style == .night ? -0.35 : 0.45
             ))
             content.add(ibl)
+            self.iblEntity = ibl
             return ibl
         }
         return nil
@@ -721,8 +824,19 @@ final class RaceSceneController {
         let userLaneOffset: Float = -1.45 * proximity
         let botLaneOffset: Float = 1.45 * proximity
 
-        let uPose = spline.carPose(at: Float(state.userTrackProgress), pitBlend: Float(state.userPitBlend), raceLaneOffset: userLaneOffset)
-        let bPose = spline.carPose(at: Float(state.botTrackProgress), pitBlend: Float(state.botPitBlend), raceLaneOffset: botLaneOffset)
+        let targetUserS = Float(state.userTrackProgress)
+        let targetBotS = Float(state.botTrackProgress)
+        if !hasInitializedCamera {
+            smoothUserProgress = targetUserS
+            smoothBotProgress = targetBotS
+        } else {
+            let rate = min(1, dt * 18.0)
+            smoothUserProgress = lerpProgress(from: smoothUserProgress, to: targetUserS, t: rate)
+            smoothBotProgress = lerpProgress(from: smoothBotProgress, to: targetBotS, t: rate)
+        }
+
+        let uPose = spline.carPose(at: smoothUserProgress, pitBlend: Float(state.userPitBlend), raceLaneOffset: userLaneOffset)
+        let bPose = spline.carPose(at: smoothBotProgress, pitBlend: Float(state.botPitBlend), raceLaneOffset: botLaneOffset)
 
         let targetUserYaw = atan2(uPose.tangent.x, uPose.tangent.z)
         let targetBotYaw = atan2(bPose.tangent.x, bPose.tangent.z)
@@ -744,8 +858,8 @@ final class RaceSceneController {
 
         carYou.updateTyreCompound(state.userCompound)
         carBot.updateTyreCompound(state.botCompound)
-        carYou.setRainLightBlinking(state.isPittingUser, time: simClock)
-        carBot.setRainLightBlinking(state.isPittingBot, time: simClock)
+        carYou.setRainLightBlinking(state.isPittingUser || currentStyle == .night, time: simClock)
+        carBot.setRainLightBlinking(state.isPittingBot || currentStyle == .night, time: simClock)
         carYou.applyPose(position: uPose.position, yaw: smoothUserYaw, pitch: uPitch, speedKmh: state.isPaused ? 0 : state.userSpeedKmh, dt: dt)
         carBot.applyPose(position: bPose.position, yaw: smoothBotYaw, pitch: bPitch, speedKmh: state.isPaused ? 0 : state.botSpeedKmh, dt: dt)
 
@@ -812,22 +926,72 @@ final class RaceSceneController {
         var userYaw: Float = 0
         var userSpeed: Int = 0
 
-        let laneSlots: [Float] = [-1.65, -0.55, 0.55, 1.65]
+        // 2D Lateral + Longitudinal Collision Avoidance for Multiplayer (prevents cars merging/clipping)
+        let trackLength = max(80.0, spline.totalLength)
+        let minLongitudinalArc: Float = 6.6 / trackLength
+        let wideLeft: Float = -1.80
+        let wideRight: Float = 1.80
+
+        var visualProgressByID: [String: Float] = [:]
+        var targetLaneByID: [String: Float] = [:]
+
+        for (rankIdx, car) in state.cars.enumerated() {
+            var s = Float(car.trackProgress)
+            let isGridLaunch = car.currentLap == 1 && car.trackProgress < 0.035 && state.elapsedTime < 4.0
+            let gridSide: Float = (car.driver.startingGridPosition % 2 == 1) ? wideLeft : wideRight
+            var lane: Float = isGridLaunch ? gridSide : 0.0
+
+            if isGridLaunch {
+                let gridBackMeters = Float(max(0, car.driver.startingGridPosition - 1)) * 6.4
+                let gridBlend = max(0.0, min(1.0, Float(1.0 - state.elapsedTime / 3.5)))
+                s = (s - (gridBackMeters / trackLength) * gridBlend + 1.0).truncatingRemainder(dividingBy: 1.0)
+            } else {
+                for prevIdx in 0..<rankIdx {
+                    let ahead = state.cars[prevIdx]
+                    guard let aheadS = visualProgressByID[ahead.id] else { continue }
+                    let sameZone = abs(car.pitBlend - ahead.pitBlend) < 0.35
+                    guard sameZone else { continue }
+
+                    var diff = aheadS - s
+                    if diff < -0.5 { diff += 1.0 }
+                    if diff > 0.5 { diff -= 1.0 }
+
+                    if abs(diff) < minLongitudinalArc * 1.45 {
+                        if car.pitBlend > 0.30 {
+                            if abs(diff) < minLongitudinalArc {
+                                s = (aheadS - minLongitudinalArc + 1.0).truncatingRemainder(dividingBy: 1.0)
+                            }
+                        } else {
+                            let aheadLane = targetLaneByID[ahead.id] ?? 0.0
+                            let desiredSide: Float = aheadLane <= 0 ? wideRight : wideLeft
+                            if abs(lane) < 0.2 {
+                                lane = desiredSide
+                            } else if abs(lane - aheadLane) < 2.2 && abs(diff) < minLongitudinalArc {
+                                s = (aheadS - minLongitudinalArc + 1.0).truncatingRemainder(dividingBy: 1.0)
+                            }
+                        }
+                    }
+                }
+            }
+
+            visualProgressByID[car.id] = s
+            targetLaneByID[car.id] = lane
+        }
 
         for car in state.cars {
             guard let rig = multiCars[car.id] else { continue }
 
-            var proximity: Float = 0
-            for other in state.cars where other.id != car.id {
-                let rawDiff = abs(car.trackProgress - other.trackProgress)
-                let wrapped = min(rawDiff, 1.0 - rawDiff)
-                let p = max(0.0, min(1.0, (0.075 - Float(wrapped)) / 0.055))
-                proximity = max(proximity, p)
-            }
-            let slotOffset = laneSlots[car.driver.slotIndex % laneSlots.count]
-            let laneOffset = slotOffset * proximity
+            let targetLane = targetLaneByID[car.id] ?? 0.0
+            let prevLane = smoothMultiLanes[car.id] ?? targetLane
+            let smoothLane = hasInitializedCamera ? (prevLane + (targetLane - prevLane) * min(1, dt * 6.5)) : targetLane
+            smoothMultiLanes[car.id] = smoothLane
 
-            let pose = spline.carPose(at: Float(car.trackProgress), pitBlend: Float(car.pitBlend), raceLaneOffset: laneOffset)
+            let targetS = visualProgressByID[car.id] ?? Float(car.trackProgress)
+            let prevS = smoothMultiProgress[car.id] ?? targetS
+            let smoothS = hasInitializedCamera ? lerpProgress(from: prevS, to: targetS, t: min(1, dt * 18.0)) : targetS
+            smoothMultiProgress[car.id] = smoothS
+
+            let pose = spline.carPose(at: smoothS, pitBlend: Float(car.pitBlend), raceLaneOffset: smoothLane)
             let targetYaw = atan2(pose.tangent.x, pose.tangent.z)
             let prevYaw = smoothMultiYaws[car.id] ?? targetYaw
             let nextYaw = hasInitializedCamera ? lerpAngle(from: prevYaw, to: targetYaw, t: min(1, dt * 10.0)) : targetYaw
@@ -839,7 +1003,7 @@ final class RaceSceneController {
             let pitch = max(-0.03, min(0.03, -accel * 0.0015))
 
             rig.updateTyreCompound(car.compound)
-            rig.setRainLightBlinking(car.isInPit, time: simClock)
+            rig.setRainLightBlinking(car.isInPit || currentStyle == .night, time: simClock)
             rig.applyPose(position: pose.position, yaw: nextYaw, pitch: pitch, speedKmh: state.isPaused ? 0 : car.speedKmh, dt: dt)
 
             if car.driver.isUser {
@@ -953,6 +1117,13 @@ final class RaceSceneController {
 
         cameraEntity.camera.fieldOfViewInDegrees = desiredCam.fov
         cameraEntity.look(at: smoothLookTarget, from: smoothCameraPos, relativeTo: nil)
+    }
+
+    private func lerpProgress(from a: Float, to b: Float, t: Float) -> Float {
+        var diff = b - a
+        if diff < -0.5 { diff += 1.0 }
+        if diff > 0.5 { diff -= 1.0 }
+        return (a + diff * t + 1.0).truncatingRemainder(dividingBy: 1.0)
     }
 
     private func lerpAngle(from a: Float, to b: Float, t: Float) -> Float {

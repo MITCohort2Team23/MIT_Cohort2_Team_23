@@ -18,8 +18,7 @@ struct HUDPanelModifier: ViewModifier {
         content
             .background {
                 RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(F1.hudCard.opacity(0.82))
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+                    .fill(F1.hudCard.opacity(0.88))
             }
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius)
@@ -206,7 +205,6 @@ struct SpeedGauge: View {
                 Text("\(speedKmh)")
                     .font(.system(size: max(15, 24 * scale), weight: .black, design: .monospaced))
                     .foregroundStyle(.white)
-                    .contentTransition(.numericText())
 
                 Text(inPitLane ? "PIT LIMITER" : "KM/H")
                     .font(.system(size: max(6, 7.5 * scale), weight: .black))

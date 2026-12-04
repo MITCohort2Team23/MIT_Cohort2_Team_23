@@ -139,6 +139,7 @@ struct RaceProgressBar: View {
 
 struct RevLightsStrip: View {
     let speedKmh: Int
+    var height: CGFloat = 5
 
     var body: some View {
         let litCount = max(0, min(15, Int((Double(speedKmh) / 340.0 * 15.0).rounded())))
@@ -152,7 +153,7 @@ struct RevLightsStrip: View {
                 }()
                 Capsule()
                     .fill(isLit ? bulbColor : .white.opacity(0.10))
-                    .frame(height: 5)
+                    .frame(height: height)
                     .shadow(color: isLit ? bulbColor.opacity(0.7) : .clear, radius: 3)
             }
         }
@@ -164,6 +165,7 @@ struct RevLightsStrip: View {
 struct SpeedGauge: View {
     let speedKmh: Int
     var inPitLane: Bool = false
+    var size: CGFloat = 96
 
     private var gearText: String {
         if speedKmh < 5 { return "N" }
@@ -172,11 +174,13 @@ struct SpeedGauge: View {
 
     var body: some View {
         let progress = min(1.0, max(0.0, Double(speedKmh) / 340.0))
+        let scale = size / 96.0
+        let ringWidth = max(4.5, 7.0 * scale)
 
         ZStack {
             Circle()
                 .trim(from: 0, to: 0.75)
-                .stroke(.white.opacity(0.10), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                .stroke(.white.opacity(0.10), style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                 .rotationEffect(.degrees(135))
 
             Circle()
@@ -187,30 +191,30 @@ struct SpeedGauge: View {
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
-                    style: StrokeStyle(lineWidth: 7, lineCap: .round)
+                    style: StrokeStyle(lineWidth: ringWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(135))
 
             VStack(spacing: 0) {
                 Text(gearText)
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .font(.system(size: max(8.5, 11 * scale), weight: .black, design: .monospaced))
                     .foregroundStyle(inPitLane ? F1.yellow : F1.racingRed)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, max(4, 6 * scale))
                     .padding(.vertical, 1)
                     .background(.white.opacity(0.08), in: Capsule())
 
                 Text("\(speedKmh)")
-                    .font(.system(size: 24, weight: .black, design: .monospaced))
+                    .font(.system(size: max(15, 24 * scale), weight: .black, design: .monospaced))
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
 
                 Text(inPitLane ? "PIT LIMITER" : "KM/H")
-                    .font(.system(size: 7.5, weight: .black))
-                    .tracking(0.8)
+                    .font(.system(size: max(6, 7.5 * scale), weight: .black))
+                    .tracking(0.6)
                     .foregroundStyle(inPitLane ? F1.yellow : F1.muted)
             }
         }
-        .frame(width: 96, height: 96)
+        .frame(width: size, height: size)
     }
 }
 
@@ -285,11 +289,12 @@ enum TrackMiniMapCache {
 struct TrackMiniMap: View {
     let points: [CGPoint]
     let markers: [TrackMiniMapMarker]
+    var size: CGFloat = 94
 
     var body: some View {
         Canvas { ctx, size in
             guard points.count >= 2 else { return }
-            let pad: CGFloat = 10
+            let pad: CGFloat = size.width < 80 ? 8 : 10
             let drawW = max(1, size.width - pad * 2)
             let drawH = max(1, size.height - pad * 2)
 
@@ -323,8 +328,8 @@ struct TrackMiniMap: View {
                 ctx.stroke(Path(ellipseIn: dotRect), with: .color(.white), lineWidth: 1.5)
             }
         }
-        .frame(width: 94, height: 94)
-        .hudPanel(cornerRadius: 14)
+        .frame(width: size, height: size)
+        .hudPanel(cornerRadius: size < 80 ? 12 : 14)
     }
 }
 
@@ -333,39 +338,40 @@ struct TrackMiniMap: View {
 struct StartLightsOverlay: View {
     let lit: Int
     let lightsOut: Bool
+    var compact: Bool = false
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
+        VStack(spacing: compact ? 8 : 12) {
+            HStack(spacing: compact ? 7 : 10) {
                 ForEach(1...5, id: \.self) { idx in
                     let isRed = !lightsOut && idx <= lit
                     let color: Color = lightsOut ? F1.green : (isRed ? F1.racingRed : .white.opacity(0.12))
-                    VStack(spacing: 6) {
+                    VStack(spacing: compact ? 4 : 6) {
                         Circle()
                             .fill(.white.opacity(0.06))
-                            .frame(width: 14, height: 14)
+                            .frame(width: compact ? 10 : 14, height: compact ? 10 : 14)
                         Circle()
                             .fill(color)
-                            .frame(width: 24, height: 24)
-                            .shadow(color: (isRed || lightsOut) ? color.opacity(0.95) : .clear, radius: 10)
+                            .frame(width: compact ? 18 : 24, height: compact ? 18 : 24)
+                            .shadow(color: (isRed || lightsOut) ? color.opacity(0.95) : .clear, radius: compact ? 7 : 10)
                     }
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 8)
-                    .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.12), lineWidth: 1))
+                    .padding(.vertical, compact ? 7 : 10)
+                    .padding(.horizontal, compact ? 6 : 8)
+                    .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: compact ? 8 : 10))
+                    .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 10).stroke(.white.opacity(0.12), lineWidth: 1))
                 }
             }
 
             Text(lightsOut ? "LIGHTS OUT! GO!" : "HOLD ON THE GRID...")
-                .font(.system(size: 16, weight: .black, design: .monospaced))
-                .tracking(1.5)
+                .font(.system(size: compact ? 13 : 16, weight: .black, design: .monospaced))
+                .tracking(1.4)
                 .foregroundStyle(lightsOut ? F1.green : .white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
+                .padding(.horizontal, compact ? 12 : 16)
+                .padding(.vertical, compact ? 5 : 7)
                 .background(Color.black.opacity(0.75), in: Capsule())
         }
-        .padding(16)
-        .hudPanel(cornerRadius: 20, stroke: (lightsOut ? F1.green : F1.racingRed).opacity(0.5))
+        .padding(compact ? 11 : 16)
+        .hudPanel(cornerRadius: compact ? 16 : 20, stroke: (lightsOut ? F1.green : F1.racingRed).opacity(0.5))
         .allowsHitTesting(false)
     }
 }
@@ -375,30 +381,31 @@ struct StartLightsOverlay: View {
 struct PitStopOverlay: View {
     let compound: TyreCompound
     let remaining: Double
+    var compact: Bool = false
 
     var body: some View {
         let progress = max(0, min(1, 1.0 - remaining / 2.6))
         let corners = ["FL", "FR", "RL", "RR"]
 
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                TyreCompoundBadge(compound: compound, size: 32)
+        VStack(spacing: compact ? 7 : 10) {
+            HStack(spacing: compact ? 8 : 10) {
+                TyreCompoundBadge(compound: compound, size: compact ? 26 : 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("PIT STOP")
-                        .font(.system(size: 10, weight: .black))
+                        .font(.system(size: compact ? 9 : 10, weight: .black))
                         .tracking(1.5)
                         .foregroundStyle(F1.yellow)
                     Text("Fitting \(compound.name)s")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: compact ? 12 : 14, weight: .bold))
                         .foregroundStyle(.white)
                 }
-                Spacer(minLength: 16)
+                Spacer(minLength: compact ? 10 : 16)
                 Text(String(format: "%.1fs", remaining))
-                    .font(.system(size: 22, weight: .black, design: .monospaced))
+                    .font(.system(size: compact ? 18 : 22, weight: .black, design: .monospaced))
                     .foregroundStyle(F1.yellow)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 6 : 8) {
                 ForEach(Array(corners.enumerated()), id: \.offset) { idx, label in
                     let done = progress >= Double(idx + 1) * 0.22
                     HStack(spacing: 4) {
@@ -406,18 +413,18 @@ struct PitStopOverlay: View {
                             .fill(done ? F1.green : F1.yellow.opacity(0.35))
                             .frame(width: 7, height: 7)
                         Text(label)
-                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .font(.system(size: compact ? 9 : 10, weight: .black, design: .monospaced))
                             .foregroundStyle(done ? .white : F1.muted)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, compact ? 4 : 5)
                     .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
                 }
             }
         }
-        .padding(14)
-        .frame(maxWidth: 290)
-        .hudPanel(cornerRadius: 18, stroke: F1.yellow.opacity(0.65))
+        .padding(compact ? 10 : 14)
+        .frame(maxWidth: compact ? 260 : 290)
+        .hudPanel(cornerRadius: compact ? 15 : 18, stroke: F1.yellow.opacity(0.65))
         .allowsHitTesting(false)
     }
 }

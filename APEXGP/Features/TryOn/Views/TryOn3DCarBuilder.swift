@@ -516,6 +516,7 @@ final class RaceSceneController {
     private var latestState: RaceState?
     private var cameraMode: RaceCameraMode = .chase
     private var introOrbit: Bool = false
+    private var isLandscape: Bool = false
 
     private var carYou: CarRig?
     private var carBot: CarRig?
@@ -593,10 +594,11 @@ final class RaceSceneController {
         }
     }
 
-    func update(state: RaceState, cameraMode: RaceCameraMode, introOrbit: Bool = false) {
+    func update(state: RaceState, cameraMode: RaceCameraMode, introOrbit: Bool = false, isLandscape: Bool = false) {
         self.latestState = state
         self.cameraMode = cameraMode
         self.introOrbit = introOrbit
+        self.isLandscape = isLandscape
     }
 
     func setupMultiplayerScene(
@@ -651,10 +653,11 @@ final class RaceSceneController {
         }
     }
 
-    func updateMultiplayer(state: GridRivalsRaceState, cameraMode: RaceCameraMode, introOrbit: Bool = false) {
+    func updateMultiplayer(state: GridRivalsRaceState, cameraMode: RaceCameraMode, introOrbit: Bool = false, isLandscape: Bool = false) {
         self.latestMultiState = state
         self.cameraMode = cameraMode
         self.introOrbit = introOrbit
+        self.isLandscape = isLandscape
     }
 
     // MARK: - Shared Lighting & IBL
@@ -896,15 +899,18 @@ final class RaceSceneController {
         let desiredCam: (pos: SIMD3<Float>, lookAt: SIMD3<Float>, fov: Float) = {
             if introOrbit {
                 let angle = simClock * 0.25 + 0.65
-                let orbitPos = focusPosition + SIMD3<Float>(sin(angle) * 9.0, 3.0, cos(angle) * 9.0)
-                return (orbitPos, focusPosition + SIMD3<Float>(0, 0.55, 0), 54)
+                let radius: Float = isLandscape ? 8.2 : 9.0
+                let orbitPos = focusPosition + SIMD3<Float>(sin(angle) * radius, isLandscape ? 2.7 : 3.0, cos(angle) * radius)
+                return (orbitPos, focusPosition + SIMD3<Float>(0, 0.55, 0), isLandscape ? 48 : 54)
             }
 
             switch cameraMode {
             case .chase:
                 let forward = SIMD3<Float>(sin(focusYaw), 0, cos(focusYaw))
                 let speedNorm = max(0, min(1, Float(speedKmh) / 330.0))
-                let dynamicFov: Float = 54.0 + speedNorm * 12.0
+                let dynamicFov: Float = isLandscape
+                    ? (48.0 + speedNorm * 10.0)
+                    : (54.0 + speedNorm * 12.0)
                 let shakeAmp: Float = speedKmh > 220 ? 0.032 * ((Float(speedKmh) - 220.0) / 120.0) : 0
                 let shake = SIMD3<Float>(
                     sin(simClock * 37.0) * shakeAmp,
@@ -919,18 +925,18 @@ final class RaceSceneController {
                 let forward = SIMD3<Float>(sin(focusYaw), 0, cos(focusYaw))
                 let camPos = focusPosition + SIMD3<Float>(0, 1.25, 0) + forward * 0.2
                 let lookTarget = focusPosition + forward * 25.0 + SIMD3<Float>(0, 0.7, 0)
-                return (camPos, lookTarget, 62)
+                return (camPos, lookTarget, isLandscape ? 56 : 62)
 
             case .trackside:
                 let nearestCam = spline.tracksideCameras.min {
                     simd_distance($0, focusPosition) < simd_distance($1, focusPosition)
                 } ?? (focusPosition + SIMD3<Float>(12, 10, 12))
-                return (nearestCam, focusPosition + SIMD3<Float>(0, 0.6, 0), 52)
+                return (nearestCam, focusPosition + SIMD3<Float>(0, 0.6, 0), isLandscape ? 46 : 52)
 
             case .top:
-                let height = spline.boundsRadius * 2.05
+                let height = spline.boundsRadius * (isLandscape ? 1.65 : 2.05)
                 let camPos = spline.boundsCenter + SIMD3<Float>(0, height, spline.boundsRadius * 0.25)
-                return (camPos, spline.boundsCenter, 54)
+                return (camPos, spline.boundsCenter, isLandscape ? 50 : 54)
             }
         }()
 

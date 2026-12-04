@@ -33,37 +33,42 @@ struct RaceSimulationView: View {
     }
 
     var body: some View {
-        ZStack {
-            F1.hudBackground.ignoresSafeArea()
+        GeometryReader { geo in
+            let isLandscape = geo.size.width > geo.size.height
 
-            if !store.trackSpline.isUsable {
-                SimErrorOverlay(
-                    message: "Couldn't load this circuit geometry.",
-                    onRetry: { reloadToken += 1 },
-                    onExit: { store.exitSimulationToSetup() }
-                )
-            } else {
-                fullScreenViewport
-                vignetteOverlay
-                hudOverlay
-                phaseOverlay
+            ZStack {
+                F1.hudBackground.ignoresSafeArea()
 
-                if !sceneReady {
-                    if loadTimedOut {
-                        SimErrorOverlay(
-                            message: "Taking longer than expected to build the 3D circuit.",
-                            onRetry: {
-                                loadTimedOut = false
-                                sceneReady = false
-                                reloadToken += 1
-                            },
-                            onExit: { store.exitSimulationToSetup() }
-                        )
-                    } else {
-                        SimLoadingOverlay(circuitName: circuit.grandPrixName)
+                if !store.trackSpline.isUsable {
+                    SimErrorOverlay(
+                        message: "Couldn't load this circuit geometry.",
+                        onRetry: { reloadToken += 1 },
+                        onExit: { store.exitSimulationToSetup() }
+                    )
+                } else {
+                    fullScreenViewport(isLandscape: isLandscape)
+                    vignetteOverlay(isLandscape: isLandscape)
+                    hudOverlay(isLandscape: isLandscape)
+                    phaseOverlay(isLandscape: isLandscape)
+
+                    if !sceneReady {
+                        if loadTimedOut {
+                            SimErrorOverlay(
+                                message: "Taking longer than expected to build the 3D circuit.",
+                                onRetry: {
+                                    loadTimedOut = false
+                                    sceneReady = false
+                                    reloadToken += 1
+                                },
+                                onExit: { store.exitSimulationToSetup() }
+                            )
+                        } else {
+                            SimLoadingOverlay(circuitName: circuit.grandPrixName)
+                        }
                     }
                 }
             }
+            .animation(.spring(response: 0.38, dampingFraction: 0.88), value: isLandscape)
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
@@ -90,7 +95,7 @@ struct RaceSimulationView: View {
 
     // MARK: - 3D Viewport
 
-    private var fullScreenViewport: some View {
+    private func fullScreenViewport(isLandscape: Bool) -> some View {
         RealityView { content in
             sceneController.setupScene(
                 in: content,
@@ -98,43 +103,57 @@ struct RaceSimulationView: View {
                 spline: store.trackSpline,
                 initialState: state
             )
+            sceneController.update(
+                state: store.raceState,
+                cameraMode: store.cameraMode,
+                introOrbit: isIntroOrbit,
+                isLandscape: isLandscape
+            )
             Task { @MainActor in
                 sceneReady = true
                 loadTimedOut = false
             }
         } update: { _ in
-            sceneController.update(state: store.raceState, cameraMode: store.cameraMode, introOrbit: isIntroOrbit)
+            sceneController.update(
+                state: store.raceState,
+                cameraMode: store.cameraMode,
+                introOrbit: isIntroOrbit,
+                isLandscape: isLandscape
+            )
         }
         .id(reloadToken)
         .ignoresSafeArea()
         .onChange(of: store.raceState) { _, newState in
-            sceneController.update(state: newState, cameraMode: store.cameraMode, introOrbit: isIntroOrbit)
+            sceneController.update(state: newState, cameraMode: store.cameraMode, introOrbit: isIntroOrbit, isLandscape: isLandscape)
         }
         .onChange(of: store.cameraMode) { _, newMode in
-            sceneController.update(state: store.raceState, cameraMode: newMode, introOrbit: isIntroOrbit)
+            sceneController.update(state: store.raceState, cameraMode: newMode, introOrbit: isIntroOrbit, isLandscape: isLandscape)
         }
         .onChange(of: store.simPhase) { _, _ in
-            sceneController.update(state: store.raceState, cameraMode: store.cameraMode, introOrbit: isIntroOrbit)
+            sceneController.update(state: store.raceState, cameraMode: store.cameraMode, introOrbit: isIntroOrbit, isLandscape: isLandscape)
+        }
+        .onChange(of: isLandscape) { _, landscape in
+            sceneController.update(state: store.raceState, cameraMode: store.cameraMode, introOrbit: isIntroOrbit, isLandscape: landscape)
         }
     }
 
-    private var vignetteOverlay: some View {
+    private func vignetteOverlay(isLandscape: Bool) -> some View {
         VStack(spacing: 0) {
             LinearGradient(
-                colors: [F1.hudBackground.opacity(0.78), .clear],
+                colors: [F1.hudBackground.opacity(isLandscape ? 0.70 : 0.78), .clear],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 170)
+            .frame(height: isLandscape ? 68 : 170)
 
             Spacer()
 
             LinearGradient(
-                colors: [.clear, F1.hudBackground.opacity(0.88)],
+                colors: [.clear, F1.hudBackground.opacity(isLandscape ? 0.80 : 0.88)],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 240)
+            .frame(height: isLandscape ? 96 : 240)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -142,10 +161,19 @@ struct RaceSimulationView: View {
 
     // MARK: - Full-Screen HUD Overlay
 
-    private var hudOverlay: some View {
+    @ViewBuilder
+    private func hudOverlay(isLandscape: Bool) -> some View {
+        if isLandscape {
+            landscapeHUDOverlay
+        } else {
+            portraitHUDOverlay
+        }
+    }
+
+    private var portraitHUDOverlay: some View {
         VStack(spacing: 10) {
             topHUDRow
-            midHUDRow
+            midHUDRow(compact: false)
             Spacer(minLength: 8)
             bottomHUDCluster
         }
@@ -154,25 +182,95 @@ struct RaceSimulationView: View {
         .padding(.bottom, 10)
     }
 
+    private var landscapeHUDOverlay: some View {
+        VStack(spacing: 6) {
+            landscapeTopHUDRow
+            midHUDRow(compact: true)
+            Spacer(minLength: 4)
+            landscapeBottomHUDCluster
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+    }
+
+    private var landscapeTopHUDRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            exitButton(compact: true)
+
+            Spacer(minLength: 4)
+
+            VStack(spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("LAP \(state.currentLap)/\(state.totalLaps)")
+                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                        .foregroundStyle(.white)
+
+                    statusPill
+
+                    Text(circuit.grandPrixName.uppercased())
+                        .font(.system(size: 9, weight: .black))
+                        .tracking(1.0)
+                        .foregroundStyle(F1.muted)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Text(TryOnRaceEngine.formatRaceTime(state.elapsedTime))
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(F1.muted)
+                }
+
+                let progressFrac = state.isFinished
+                    ? 1.0
+                    : min(1.0, max(0.0, (Double(state.currentLap - 1) + state.userTrackProgress) / Double(max(1, state.totalLaps))))
+                let pitMarkers = store.strategy.pitLaps.map { Double($0) / Double(max(1, state.totalLaps)) }
+                RaceProgressBar(fraction: progressFrac, pitMarkers: pitMarkers)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 420)
+            .hudPanel(cornerRadius: 12)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 6) {
+                Text("P\(state.userPosition)")
+                    .font(.system(size: 17, weight: .black, design: .monospaced))
+                    .foregroundStyle(state.userPosition == 1 ? F1.green : F1.yellow)
+                Text(state.userPosition == 1 ? "LEADER" : String(format: "+%.2fs", state.liveGapSeconds))
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .hudPanel(cornerRadius: 12, stroke: (state.userPosition == 1 ? F1.green : F1.yellow).opacity(0.45))
+        }
+    }
+
+    private func exitButton(compact: Bool) -> some View {
+        HButton(feedback: .impact(weight: .light)) {
+            store.exitSimulationToSetup()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: compact ? 11 : 12, weight: .bold))
+                Text("EXIT")
+                    .font(.system(size: compact ? 9.5 : 10, weight: .black))
+                    .tracking(1.0)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, compact ? 10 : 11)
+            .padding(.vertical, compact ? 8 : 10)
+            .hudPanel(cornerRadius: 12)
+        }
+        .buttonStyle(PressStyle())
+    }
+
     private var topHUDRow: some View {
         HStack(alignment: .center, spacing: 8) {
             // Back / Exit button
-            HButton(feedback: .impact(weight: .light)) {
-                store.exitSimulationToSetup()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("EXIT")
-                        .font(.system(size: 10, weight: .black))
-                        .tracking(1.0)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 10)
-                .hudPanel(cornerRadius: 12)
-            }
-            .buttonStyle(PressStyle())
+            exitButton(compact: false)
 
             // Center race tower
             VStack(spacing: 5) {
@@ -258,7 +356,7 @@ struct RaceSimulationView: View {
         .background(info.color.opacity(0.15), in: Capsule())
     }
 
-    private var midHUDRow: some View {
+    private func midHUDRow(compact: Bool) -> some View {
         let spline = store.trackSpline
         let mapPoints = TrackMiniMapCache.normalizedPoints(for: circuit.id, spline: spline)
         let uPt = TrackMiniMapCache.normalizedPoint(at: Float(state.userTrackProgress), circuitID: circuit.id, spline: spline)
@@ -270,16 +368,17 @@ struct RaceSimulationView: View {
                 markers: [
                     TrackMiniMapMarker(point: bPt, color: Driver.bot.color, isUser: false),
                     TrackMiniMapMarker(point: uPt, color: F1.racingRed, isUser: true)
-                ]
+                ],
+                size: compact ? 72 : 94
             )
 
             Spacer(minLength: 8)
 
-            compactLeaderboard
+            compactLeaderboard(compact: compact)
         }
     }
 
-    private var compactLeaderboard: some View {
+    private func compactLeaderboard(compact: Bool) -> some View {
         let userFirst = state.userPosition == 1
         let ordered: [(pos: Int, driver: Driver, compound: TyreCompound, pits: Int, isLeader: Bool)] = userFirst
             ? [
@@ -291,47 +390,47 @@ struct RaceSimulationView: View {
                 (2, .user, state.userCompound, state.userPitsCompleted, false)
             ]
 
-        return VStack(spacing: 5) {
+        return VStack(spacing: compact ? 3.5 : 5) {
             ForEach(ordered, id: \.driver.id) { entry in
-                HStack(spacing: 7) {
+                HStack(spacing: compact ? 5 : 7) {
                     Text("P\(entry.pos)")
-                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                        .font(.system(size: compact ? 10 : 11, weight: .black, design: .monospaced))
                         .foregroundStyle(entry.pos == 1 ? F1.yellow : .white)
-                        .frame(width: 20, alignment: .leading)
+                        .frame(width: compact ? 18 : 20, alignment: .leading)
 
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(entry.driver.isUser ? F1.racingRed : entry.driver.color)
-                        .frame(width: 2.5, height: 18)
+                        .frame(width: 2.5, height: compact ? 15 : 18)
 
                     VStack(alignment: .leading, spacing: 0) {
                         Text(entry.driver.isUser ? "YOU" : entry.driver.shortCode)
-                            .font(.system(size: 11, weight: .black))
+                            .font(.system(size: compact ? 10 : 11, weight: .black))
                             .foregroundStyle(.white)
                         Text("\(entry.pits)P")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 8, weight: .semibold, design: .monospaced))
                             .foregroundStyle(F1.muted)
                     }
 
                     Spacer(minLength: 4)
 
-                    TyreCompoundBadge(compound: entry.compound, size: 20)
+                    TyreCompoundBadge(compound: entry.compound, size: compact ? 17 : 20)
 
                     Text(entry.isLeader ? "LDR" : String(format: "+%.1fs", state.liveGapSeconds))
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.system(size: compact ? 9.5 : 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(entry.isLeader ? F1.green : F1.muted)
-                        .frame(width: 44, alignment: .trailing)
+                        .frame(width: compact ? 40 : 44, alignment: .trailing)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
+                .padding(.horizontal, compact ? 6 : 8)
+                .padding(.vertical, compact ? 3.5 : 5)
                 .background(
                     entry.driver.isUser ? F1.racingRed.opacity(0.16) : Color.black.opacity(0.25),
                     in: RoundedRectangle(cornerRadius: 8)
                 )
             }
         }
-        .padding(7)
-        .frame(width: 186)
-        .hudPanel(cornerRadius: 14)
+        .padding(compact ? 5 : 7)
+        .frame(width: compact ? 164 : 186)
+        .hudPanel(cornerRadius: compact ? 12 : 14)
     }
 
     // MARK: - Bottom Telemetry & Control Bar
@@ -339,15 +438,94 @@ struct RaceSimulationView: View {
     private var bottomHUDCluster: some View {
         VStack(spacing: 8) {
             if let banner = state.statusBanner {
-                statusTicker(banner)
+                statusTicker(banner, compact: false)
             }
 
             telemetryCluster
-            controlBar
+            controlBar(compact: false)
         }
     }
 
-    private func statusTicker(_ banner: String) -> some View {
+    private var landscapeBottomHUDCluster: some View {
+        VStack(spacing: 6) {
+            if let banner = state.statusBanner {
+                statusTicker(banner, compact: true)
+                    .frame(maxWidth: 380)
+            }
+
+            HStack(alignment: .bottom, spacing: 10) {
+                landscapeTelemetryStrip
+                Spacer(minLength: 6)
+                controlBar(compact: true)
+            }
+        }
+    }
+
+    private var landscapeTelemetryStrip: some View {
+        HStack(spacing: 10) {
+            SpeedGauge(
+                speedKmh: state.isPaused ? 0 : state.userSpeedKmh,
+                inPitLane: state.isPittingUser,
+                size: 62
+            )
+
+            VStack(alignment: .leading, spacing: 5) {
+                RevLightsStrip(speedKmh: state.isPaused ? 0 : state.userSpeedKmh, height: 3.5)
+
+                HStack(spacing: 10) {
+                    // Compact tyre info
+                    HStack(spacing: 6) {
+                        TyreCompoundBadge(compound: state.userCompound, size: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Text(state.userCompound.name)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                Text("S\(state.userStintIndex + 1)·\(state.userTyreAge)L")
+                                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(F1.muted)
+                            }
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(.white.opacity(0.12))
+                                    Capsule()
+                                        .fill(state.userTyreHealth > 0.45 ? state.userCompound.color : F1.racingRed)
+                                        .frame(width: geo.size.width * state.userTyreHealth)
+                                }
+                            }
+                            .frame(width: 78, height: 4)
+                        }
+                    }
+
+                    Rectangle()
+                        .fill(.white.opacity(0.10))
+                        .frame(width: 1, height: 28)
+
+                    // Compact pit info
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("PITS \(state.userPitsCompleted)/\(store.strategy.pitStopCount)")
+                            .font(.system(size: 10.5, weight: .black, design: .monospaced))
+                            .foregroundStyle(.white)
+                        if let nextPit = state.nextPitLap {
+                            Text("Next L\(nextPit)")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(F1.yellow)
+                        } else {
+                            Text("Final stint")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(F1.green)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: 230)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .hudPanel(cornerRadius: 14)
+    }
+
+    private func statusTicker(_ banner: String, compact: Bool) -> some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(state.isPittingUser || state.pitPromptLap != nil ? F1.yellow : F1.racingRed)
@@ -355,7 +533,7 @@ struct RaceSimulationView: View {
                 .pulse()
 
             Text(banner)
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: compact ? 10.5 : 11, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
 
@@ -369,14 +547,14 @@ struct RaceSimulationView: View {
                         .font(.system(size: 10, weight: .black))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, compact ? 4 : 5)
                         .background(F1.yellow, in: Capsule())
                 }
                 .buttonStyle(PressStyle())
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, compact ? 10 : 12)
+        .padding(.vertical, compact ? 6 : 8)
         .hudPanel(
             cornerRadius: 12,
             stroke: state.pitPromptLap != nil ? F1.yellow.opacity(0.65) : F1.racingRed.opacity(0.35)
@@ -457,8 +635,8 @@ struct RaceSimulationView: View {
         .hudPanel(cornerRadius: 16)
     }
 
-    private var controlBar: some View {
-        HStack(spacing: 6) {
+    private func controlBar(compact: Bool) -> some View {
+        HStack(spacing: compact ? 4 : 6) {
             // Pause / Resume
             HButton(feedback: .selection) {
                 store.togglePause()
@@ -466,11 +644,13 @@ struct RaceSimulationView: View {
                 HStack(spacing: 4) {
                     Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
                     Text(state.isPaused ? "Resume" : "Pause")
+                        .lineLimit(1)
                 }
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: compact ? 10 : 11, weight: .bold))
                 .foregroundStyle(isActiveRacing ? .white : F1.muted)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+                .frame(maxWidth: compact ? nil : .infinity)
+                .padding(.horizontal, compact ? 8 : 0)
+                .padding(.vertical, compact ? 8 : 9)
             }
             .buttonStyle(PressStyle())
             .disabled(!isActiveRacing)
@@ -481,12 +661,15 @@ struct RaceSimulationView: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.counterclockwise")
-                    Text("Restart")
+                    if !compact {
+                        Text("Restart")
+                    }
                 }
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: compact ? 11 : 11, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+                .frame(maxWidth: compact ? nil : .infinity)
+                .padding(.horizontal, compact ? 8 : 0)
+                .padding(.vertical, compact ? 8 : 9)
             }
             .buttonStyle(PressStyle())
 
@@ -503,10 +686,11 @@ struct RaceSimulationView: View {
                     Text(store.cameraMode.rawValue)
                         .lineLimit(1)
                 }
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: compact ? 10 : 11, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+                .frame(maxWidth: compact ? nil : .infinity)
+                .padding(.horizontal, compact ? 8 : 0)
+                .padding(.vertical, compact ? 8 : 9)
             }
             .buttonStyle(PressStyle())
 
@@ -515,10 +699,10 @@ struct RaceSimulationView: View {
                 store.cycleSpeed()
             } label: {
                 Text("\(Int(state.speedMultiplier))x")
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .font(.system(size: compact ? 10 : 11, weight: .black, design: .monospaced))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
+                    .padding(.horizontal, compact ? 8 : 10)
+                    .padding(.vertical, compact ? 7 : 9)
                     .background(.white.opacity(0.10), in: Capsule())
             }
             .buttonStyle(PressStyle())
@@ -530,112 +714,167 @@ struct RaceSimulationView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "flag.checkered")
                     Text("Finish")
+                        .lineLimit(1)
                 }
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: compact ? 10 : 11, weight: .bold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.horizontal, compact ? 10 : 12)
+                .padding(.vertical, compact ? 7 : 9)
                 .background(F1.racingRed, in: Capsule())
             }
             .buttonStyle(PressStyle())
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, compact ? 6 : 8)
+        .padding(.vertical, compact ? 4 : 5)
         .hudPanel(cornerRadius: 24)
     }
 
     // MARK: - Phase Overlays
 
     @ViewBuilder
-    private var phaseOverlay: some View {
+    private func phaseOverlay(isLandscape: Bool) -> some View {
         switch store.simPhase {
         case .ready:
-            readyGridOverlay
+            readyGridOverlay(isLandscape: isLandscape)
 
         case .countdown(let lit):
-            StartLightsOverlay(lit: lit, lightsOut: false)
+            StartLightsOverlay(lit: lit, lightsOut: false, compact: isLandscape)
 
         case .lightsOut:
-            StartLightsOverlay(lit: 0, lightsOut: true)
+            StartLightsOverlay(lit: 0, lightsOut: true, compact: isLandscape)
 
         case .running:
             if state.isUserInPitBox {
-                PitStopOverlay(compound: state.userCompound, remaining: state.userPitTimerRemaining)
+                PitStopOverlay(compound: state.userCompound, remaining: state.userPitTimerRemaining, compact: isLandscape)
             }
 
         case .finished:
-            chequeredFlagOverlay
+            chequeredFlagOverlay(isLandscape: isLandscape)
         }
     }
 
-    private var readyGridOverlay: some View {
-        VStack(spacing: 14) {
-            VStack(spacing: 4) {
-                Text("ON THE STARTING GRID")
-                    .font(.system(size: 10, weight: .black))
-                    .tracking(1.6)
-                    .foregroundStyle(F1.racingRed)
-                Text(circuit.grandPrixName)
-                    .font(.system(size: 20, weight: .black))
-                    .foregroundStyle(.white)
-                Text("\(circuit.totalLaps) Laps · \(circuit.weather)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(F1.muted)
-            }
+    @ViewBuilder
+    private func readyGridOverlay(isLandscape: Bool) -> some View {
+        if isLandscape {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("ON THE STARTING GRID")
+                        .font(.system(size: 9, weight: .black))
+                        .tracking(1.5)
+                        .foregroundStyle(F1.racingRed)
+                    Text(circuit.grandPrixName)
+                        .font(.system(size: 17, weight: .black))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(circuit.totalLaps) Laps · \(circuit.weather)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(F1.muted)
 
-            HStack(spacing: 8) {
-                ForEach(store.strategy.stints(totalLaps: circuit.totalLaps)) { stint in
-                    HStack(spacing: 5) {
-                        TyreCompoundBadge(compound: stint.compound, size: 22)
-                        Text(stint.rangeLabel)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
+                    HStack(spacing: 6) {
+                        ForEach(store.strategy.stints(totalLaps: circuit.totalLaps)) { stint in
+                            HStack(spacing: 4) {
+                                TyreCompoundBadge(compound: stint.compound, size: 18)
+                                Text(stint.rangeLabel)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.45), in: Capsule())
+                        }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.45), in: Capsule())
                 }
-            }
 
-            HButton(feedback: .impact(weight: .heavy)) {
-                store.beginSimulation()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "play.fill")
-                    Text("START SIMULATION")
-                        .tracking(0.8)
+                HButton(feedback: .impact(weight: .heavy)) {
+                    store.beginSimulation()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                        Text("START")
+                            .tracking(0.8)
+                    }
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 13)
+                    .background(F1.racingRed, in: Capsule())
+                    .shadow(color: F1.racingRed.opacity(0.55), radius: 10, y: 3)
                 }
-                .font(.system(size: 14, weight: .black))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(F1.racingRed, in: Capsule())
-                .shadow(color: F1.racingRed.opacity(0.55), radius: 12, y: 4)
+                .buttonStyle(PressStyle())
             }
-            .buttonStyle(PressStyle())
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 460)
+            .hudPanel(cornerRadius: 18, stroke: F1.racingRed.opacity(0.45))
+        } else {
+            VStack(spacing: 14) {
+                VStack(spacing: 4) {
+                    Text("ON THE STARTING GRID")
+                        .font(.system(size: 10, weight: .black))
+                        .tracking(1.6)
+                        .foregroundStyle(F1.racingRed)
+                    Text(circuit.grandPrixName)
+                        .font(.system(size: 20, weight: .black))
+                        .foregroundStyle(.white)
+                    Text("\(circuit.totalLaps) Laps · \(circuit.weather)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(F1.muted)
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(store.strategy.stints(totalLaps: circuit.totalLaps)) { stint in
+                        HStack(spacing: 5) {
+                            TyreCompoundBadge(compound: stint.compound, size: 22)
+                            Text(stint.rangeLabel)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.45), in: Capsule())
+                    }
+                }
+
+                HButton(feedback: .impact(weight: .heavy)) {
+                    store.beginSimulation()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.fill")
+                        Text("START SIMULATION")
+                            .tracking(0.8)
+                    }
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(F1.racingRed, in: Capsule())
+                    .shadow(color: F1.racingRed.opacity(0.55), radius: 12, y: 4)
+                }
+                .buttonStyle(PressStyle())
+            }
+            .padding(18)
+            .frame(maxWidth: 320)
+            .hudPanel(cornerRadius: 22, stroke: F1.racingRed.opacity(0.45))
         }
-        .padding(18)
-        .frame(maxWidth: 320)
-        .hudPanel(cornerRadius: 22, stroke: F1.racingRed.opacity(0.45))
     }
 
-    private var chequeredFlagOverlay: some View {
-        VStack(spacing: 6) {
+    private func chequeredFlagOverlay(isLandscape: Bool) -> some View {
+        VStack(spacing: isLandscape ? 4 : 6) {
             HStack(spacing: 8) {
                 Image(systemName: "flag.checkered")
-                    .font(.system(size: 18, weight: .black))
+                    .font(.system(size: isLandscape ? 16 : 18, weight: .black))
                     .foregroundStyle(F1.green)
                 Text("CHEQUERED FLAG · P\(state.userPosition)")
-                    .font(.system(size: 16, weight: .black, design: .monospaced))
+                    .font(.system(size: isLandscape ? 14 : 16, weight: .black, design: .monospaced))
                     .foregroundStyle(.white)
             }
             Text("Preparing Race Debrief…")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: isLandscape ? 10 : 11, weight: .semibold))
                 .foregroundStyle(F1.muted)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .hudPanel(cornerRadius: 18, stroke: F1.green.opacity(0.55))
+        .padding(.horizontal, isLandscape ? 16 : 20)
+        .padding(.vertical, isLandscape ? 10 : 14)
+        .hudPanel(cornerRadius: isLandscape ? 15 : 18, stroke: F1.green.opacity(0.55))
         .allowsHitTesting(false)
     }
 }

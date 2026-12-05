@@ -428,7 +428,8 @@ final class TryOnStore {
 
                 if !self.raceState.isPaused {
                     let simRate = self.selectedCircuit.baseLapTime / 12.0
-                    self.raceClockSeconds += (1.0 / 20.0) * simRate * self.raceState.speedMultiplier
+                    let effectiveMultiplier = self.raceState.speedMultiplier == 1.0 ? 0.85 : self.raceState.speedMultiplier
+                    self.raceClockSeconds += (1.0 / 20.0) * simRate * effectiveMultiplier
                     self.refreshRaceState()
 
                     if self.raceState.isFinished {

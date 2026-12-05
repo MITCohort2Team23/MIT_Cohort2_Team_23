@@ -26,7 +26,7 @@ final class TrackSpline {
     let samples: [TrackSample]
     let totalLength: Float
     let trackWidth: Float = 8.4
-    let pitOffset: Float = 10.2
+    let pitOffset: Float = 11.2
     let boundsCenter: SIMD3<Float>
     let boundsRadius: Float
     let tracksideCameras: [SIMD3<Float>]
@@ -116,18 +116,20 @@ final class TrackSpline {
         }
 
         for i in 0..<sampleCount {
-            let prev = positions[(i - 2 + sampleCount) % sampleCount]
+            let prev1 = positions[(i - 1 + sampleCount) % sampleCount]
+            let prev2 = positions[(i - 2 + sampleCount) % sampleCount]
             let curr = positions[i]
-            let next = positions[(i + 2) % sampleCount]
+            let next1 = positions[(i + 1) % sampleCount]
+            let next2 = positions[(i + 2) % sampleCount]
 
-            let tVec = safeNormalize(next - prev, fallback: SIMD3<Float>(1, 0, 0))
+            let tVec = safeNormalize(next1 - prev1, fallback: SIMD3<Float>(1, 0, 0))
             tangents[i] = tVec
             // Right perpendicular in XZ plane oriented toward exterior
             let perp = SIMD3<Float>(-tVec.z * outwardSign, 0, tVec.x * outwardSign)
             rights[i] = safeNormalize(perp, fallback: SIMD3<Float>(0, 0, 1))
 
-            let v1 = safeNormalize(curr - prev, fallback: tVec)
-            let v2 = safeNormalize(next - curr, fallback: tVec)
+            let v1 = safeNormalize(curr - prev2, fallback: tVec)
+            let v2 = safeNormalize(next2 - curr, fallback: tVec)
             let dotVal = min(1.0, max(-1.0, simd_dot(v1, v2)))
             let angle = acos(dotVal)
             rawCurvatures[i] = angle
@@ -245,9 +247,16 @@ final class TrackSpline {
     }
 
     /// Returns world position & tangent including smooth pit-lane lateral offset.
+    /// Tightens lateral bounds on high-curvature corners so all 4 wheels stay inside track boundaries.
     func carPose(at s: Float, pitBlend: Float, raceLaneOffset: Float) -> (position: SIMD3<Float>, tangent: SIMD3<Float>, speedFactor: Float) {
         let samp = sample(at: s)
-        let lateral = raceLaneOffset * (1.0 - pitBlend) + pitOffset * pitBlend
+        let straightHalfLane = trackWidth * 0.5 - 1.35
+        let cornerHalfLane: Float = 0.65
+        let curvatureWeight = min(1.0, samp.curvature * 1.35)
+        let maxHalfLane = straightHalfLane * (1.0 - curvatureWeight) + cornerHalfLane * curvatureWeight
+        let clampedLane = max(-maxHalfLane, min(maxHalfLane, raceLaneOffset))
+        let clampedBlend = max(0.0, min(1.0, pitBlend))
+        let lateral = clampedLane * (1.0 - clampedBlend) + pitOffset * clampedBlend
         return (samp.position + samp.right * lateral, samp.tangent, samp.speedFactor)
     }
 
@@ -320,12 +329,17 @@ enum TryOn3DTrackBuilder {
     ) -> (root: Entity, startLights: [ModelEntity], pitCrew: [Entity], spareTyres: [Entity], skyDome: ModelEntity, nightLights: [PointLight]) {
         let root = Entity()
         let halfW = spline.trackWidth * 0.5
+        let isMonaco = circuit.svgFileName.lowercased().contains("monaco")
 
         // 0. Sky dome
         let skyDome = addSkyDome(to: root, spline: spline, style: style)
 
-        // 1. Textured grass ground plane
-        addGroundPlane(to: root, spline: spline)
+        // 1. Ground / Monaco Harbour & City Scenery
+        if isMonaco {
+            MonacoEnvironmentBuilder.buildMonacoScenery(to: root, spline: spline, style: style)
+        } else {
+            addGroundPlane(to: root, spline: spline)
+        }
 
         // 2. Runoff apron ribbon under track
         if let runoffMesh = generateRibbonMesh(
@@ -393,8 +407,10 @@ enum TryOn3DTrackBuilder {
         // 5. Merged red & white corner kerbs
         addCornerKerbs(to: root, spline: spline, halfWidth: halfW)
 
-        // 6. Gravel traps on outside of tight corners
-        addGravelTraps(to: root, spline: spline, halfWidth: halfW)
+        // 6. Gravel traps on outside of tight corners (skip on street circuits like Monaco)
+        if !isMonaco {
+            addGravelTraps(to: root, spline: spline, halfWidth: halfW)
+        }
 
         // 7. Continuous Armco barriers & tyre walls
         addSafetyBarriers(to: root, spline: spline)
@@ -410,7 +426,9 @@ enum TryOn3DTrackBuilder {
         addSponsorBoards(to: root, spline: spline)
 
         // 11. Trees scattered outside circuit + floodlights (with night/dusk PointLights)
-        addTrees(to: root, circuit: circuit, spline: spline)
+        if !isMonaco {
+            addTrees(to: root, circuit: circuit, spline: spline)
+        }
         let nightLights = addFloodlights(to: root, spline: spline, style: style)
 
         // 12. Animated 8-member pit crew & 4 spare tyres
@@ -950,6 +968,25 @@ enum TryOn3DTrackBuilder {
             door.orientation = rot * simd_quatf(angle: -.pi * 0.5, axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: .pi * 0.5, axis: SIMD3<Float>(1, 0, 0))
             root.addChild(door)
         }
+
+        // Yellow F1 pit-box stop markings at s = 0.97
+        let pitStopRot = simd_quatf(angle: boxYaw, axis: SIMD3<Float>(0, 1, 0))
+        var pitBoxMat = UnlitMaterial(color: UIColor(red: 1.0, green: 0.82, blue: 0.08, alpha: 0.95))
+        pitBoxMat.faceCulling = .none
+
+        let sideLineMesh = MeshResource.generateBox(width: 0.14, height: 0.015, depth: 5.2)
+        let frontLineMesh = MeshResource.generateBox(width: 2.8, height: 0.015, depth: 0.16)
+
+        for side in [-1.0 as Float, 1.0 as Float] {
+            let line = ModelEntity(mesh: sideLineMesh, materials: [pitBoxMat])
+            line.position = box.position + box.right * (side * 1.35) + SIMD3<Float>(0, 0.025, 0)
+            line.orientation = pitStopRot
+            root.addChild(line)
+        }
+        let frontStop = ModelEntity(mesh: frontLineMesh, materials: [pitBoxMat])
+        frontStop.position = box.position + box.tangent * 2.55 + SIMD3<Float>(0, 0.025, 0)
+        frontStop.orientation = pitStopRot
+        root.addChild(frontStop)
     }
 
     // MARK: - Start / Finish Gantry
@@ -1288,38 +1325,76 @@ enum TryOn3DTrackBuilder {
         let yaw = atan2(box.tangent.x, box.tangent.z)
         let rot = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
 
-        let suitMat = RaceTextureLibrary.pbr(
-            color: UIColor(red: 0.88, green: 0.02, blue: 0.0, alpha: 1.0),
-            roughness: 0.6
-        )
-        let helmetMat = RaceTextureLibrary.pbr(color: .white, roughness: 0.25, metallic: 0.2)
-        let gunMat = RaceTextureLibrary.pbr(color: UIColor(white: 0.10, alpha: 1.0), roughness: 0.4, metallic: 0.7)
+        let suitMat = RaceTextureLibrary.pbr(color: UIColor(red: 0.86, green: 0.06, blue: 0.08, alpha: 1.0), roughness: 0.62)
+        let pantMat = RaceTextureLibrary.pbr(color: UIColor(red: 0.12, green: 0.13, blue: 0.16, alpha: 1.0), roughness: 0.72)
+        let helmetMat = RaceTextureLibrary.pbr(color: .white, roughness: 0.22, metallic: 0.25)
+        let visorMat = RaceTextureLibrary.pbr(color: UIColor(white: 0.06, alpha: 1.0), roughness: 0.1, metallic: 0.8)
+        let gloveMat = RaceTextureLibrary.pbr(color: UIColor(red: 0.18, green: 0.18, blue: 0.20, alpha: 1.0), roughness: 0.75)
+        let toolMat = RaceTextureLibrary.pbr(color: UIColor(white: 0.14, alpha: 1.0), roughness: 0.35, metallic: 0.75)
 
-        let bodyMesh = MeshResource.generateCylinder(height: 1.25, radius: 0.23)
-        let headMesh = MeshResource.generateSphere(radius: 0.17)
-        let gunMesh = MeshResource.generateBox(width: 0.14, height: 0.16, depth: 0.34)
+        let legMesh = MeshResource.generateCylinder(height: 0.74, radius: 0.095)
+        let torsoMesh = MeshResource.generateBox(width: 0.40, height: 0.54, depth: 0.22, cornerRadius: 0.06)
+        let armMesh = MeshResource.generateCylinder(height: 0.48, radius: 0.065)
+        let headMesh = MeshResource.generateSphere(radius: 0.155)
+        let visorMesh = MeshResource.generateBox(width: 0.22, height: 0.09, depth: 0.10, cornerRadius: 0.02)
+        let gunMesh = MeshResource.generateBox(width: 0.11, height: 0.14, depth: 0.32, cornerRadius: 0.02)
+        let jackMesh = MeshResource.generateBox(width: 0.34, height: 0.08, depth: 0.95, cornerRadius: 0.02)
 
-        // 8 crew positions: 4 tyre gunners, 2 wheel carriers, front jack, rear jack
-        let offsets: [(lateral: Float, fore: Float)] = [
-            (-1.9,  1.45), (1.9,  1.45), // Front gunners
-            (-1.9, -1.35), (1.9, -1.35), // Rear gunners
-            (-2.6,  0.40), (2.6,  0.40), // Tyre carriers
-            ( 0.0,  2.75), (0.0, -2.55)  // Front & rear jacks
+        // 4-person pit crew:
+        // 0: Front Jack Operator
+        // 1: Front Wheel Technician
+        // 2: Rear Wheel Technician
+        // 3: Supporting Tyre Technician
+        let initialOffsets: [(lateral: Float, fore: Float)] = [
+            ( 0.0,  2.85),
+            (-1.95, 1.55),
+            (-1.95,-1.45),
+            (-2.65, 0.25)
         ]
 
         var crew: [Entity] = []
-        for off in offsets {
+        for (idx, off) in initialOffsets.enumerated() {
             let member = Entity()
-            let body = ModelEntity(mesh: bodyMesh, materials: [suitMat])
-            body.position = SIMD3<Float>(0, 0.62, 0)
-            let head = ModelEntity(mesh: headMesh, materials: [helmetMat])
-            head.position = SIMD3<Float>(0, 1.40, 0)
-            let gun = ModelEntity(mesh: gunMesh, materials: [gunMat])
-            gun.position = SIMD3<Float>(off.lateral > 0 ? -0.22 : 0.22, 0.82, 0.18)
+            member.name = "PitCrew_\(idx)"
 
-            member.addChild(body)
-            member.addChild(head)
-            member.addChild(gun)
+            let leftLeg = ModelEntity(mesh: legMesh, materials: [pantMat])
+            leftLeg.position = SIMD3<Float>(-0.11, 0.37, 0)
+            let rightLeg = ModelEntity(mesh: legMesh, materials: [pantMat])
+            rightLeg.position = SIMD3<Float>(0.11, 0.37, 0)
+
+            let torso = ModelEntity(mesh: torsoMesh, materials: [suitMat])
+            torso.position = SIMD3<Float>(0, 0.98, 0)
+
+            let leftArm = ModelEntity(mesh: armMesh, materials: [gloveMat])
+            leftArm.position = SIMD3<Float>(-0.25, 0.94, 0.14)
+            leftArm.orientation = simd_quatf(angle: 0.65, axis: SIMD3<Float>(1, 0, 0))
+
+            let rightArm = ModelEntity(mesh: armMesh, materials: [gloveMat])
+            rightArm.position = SIMD3<Float>(0.25, 0.94, 0.14)
+            rightArm.orientation = simd_quatf(angle: 0.65, axis: SIMD3<Float>(1, 0, 0))
+
+            let helmet = ModelEntity(mesh: headMesh, materials: [helmetMat])
+            helmet.position = SIMD3<Float>(0, 1.41, 0)
+            let visor = ModelEntity(mesh: visorMesh, materials: [visorMat])
+            visor.position = SIMD3<Float>(0, 1.41, 0.12)
+
+            member.addChild(leftLeg)
+            member.addChild(rightLeg)
+            member.addChild(torso)
+            member.addChild(leftArm)
+            member.addChild(rightArm)
+            member.addChild(helmet)
+            member.addChild(visor)
+
+            if idx == 0 {
+                let jack = ModelEntity(mesh: jackMesh, materials: [toolMat])
+                jack.position = SIMD3<Float>(0, 0.20, -0.45)
+                member.addChild(jack)
+            } else if idx == 1 || idx == 2 {
+                let gun = ModelEntity(mesh: gunMesh, materials: [toolMat])
+                gun.position = SIMD3<Float>(0.18, 0.78, 0.28)
+                member.addChild(gun)
+            }
 
             member.position = box.position + box.right * off.lateral + box.tangent * off.fore
             member.orientation = rot

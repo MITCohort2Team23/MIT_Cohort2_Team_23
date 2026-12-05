@@ -372,6 +372,106 @@ enum RaceTextureLibrary {
         return tex
     }
 
+    // MARK: - Monaco Procedural Textures
+
+    static func monacoWater(isNight: Bool) -> TextureResource? {
+        cached(key: isNight ? "monaco_water_night" : "monaco_water_day", size: CGSize(width: 512, height: 512)) { ctx, rect in
+            let base = isNight
+                ? UIColor(red: 0.03, green: 0.08, blue: 0.16, alpha: 1.0)
+                : UIColor(red: 0.04, green: 0.28, blue: 0.44, alpha: 1.0)
+            ctx.setFillColor(base.cgColor)
+            ctx.fill(rect)
+
+            var rng = SeededGenerator(seed: isNight ? 901 : 902)
+            for _ in 0..<420 {
+                let x = CGFloat.random(in: 0..<rect.width, using: &rng)
+                let y = CGFloat.random(in: 0..<rect.height, using: &rng)
+                let w = CGFloat.random(in: 14...58, using: &rng)
+                let h = CGFloat.random(in: 2...5, using: &rng)
+                let alpha = CGFloat.random(in: 0.05...0.16, using: &rng)
+                let waveColor = isNight
+                    ? UIColor(red: 0.18, green: 0.34, blue: 0.54, alpha: alpha)
+                    : UIColor(red: 0.22, green: 0.62, blue: 0.78, alpha: alpha)
+                ctx.setFillColor(waveColor.cgColor)
+                ctx.fill(CGRect(x: x, y: y, width: w, height: h))
+            }
+        }
+    }
+
+    static func quaysideStone() -> TextureResource? {
+        cached(key: "monaco_quayside_stone", size: CGSize(width: 256, height: 256)) { ctx, rect in
+            ctx.setFillColor(UIColor(red: 0.76, green: 0.73, blue: 0.67, alpha: 1.0).cgColor)
+            ctx.fill(rect)
+            ctx.setStrokeColor(UIColor(red: 0.62, green: 0.59, blue: 0.54, alpha: 0.45).cgColor)
+            ctx.setLineWidth(1.5)
+            let step: CGFloat = 32
+            for y in stride(from: CGFloat(0), through: rect.height, by: step) {
+                ctx.move(to: CGPoint(x: 0, y: y))
+                ctx.addLine(to: CGPoint(x: rect.width, y: y))
+                let offset: CGFloat = (Int(y / step) % 2 == 0) ? 0 : step * 0.5
+                for x in stride(from: offset, through: rect.width, by: step) {
+                    ctx.move(to: CGPoint(x: x, y: y))
+                    ctx.addLine(to: CGPoint(x: x, y: y + step))
+                }
+            }
+            ctx.strokePath()
+        }
+    }
+
+    static func monacoFacade(variant: Int, isNight: Bool) -> TextureResource? {
+        let v = abs(variant) % 4
+        return cached(key: "monaco_facade_\(v)_\(isNight ? "n" : "d")", size: CGSize(width: 256, height: 256)) { ctx, rect in
+            let palettes: [UIColor] = [
+                UIColor(red: 0.92, green: 0.85, blue: 0.72, alpha: 1.0), // Warm limestone
+                UIColor(red: 0.88, green: 0.73, blue: 0.58, alpha: 1.0), // Monaco ochre
+                UIColor(red: 0.85, green: 0.63, blue: 0.54, alpha: 1.0), // Terracotta
+                UIColor(red: 0.88, green: 0.89, blue: 0.90, alpha: 1.0)  // Modern Riviera cream-grey
+            ]
+            ctx.setFillColor(palettes[v].cgColor)
+            ctx.fill(rect)
+
+            // Horizontal cornice bands
+            ctx.setFillColor(UIColor(white: 0.96, alpha: 0.45).cgColor)
+            for row in 0..<4 {
+                let y = CGFloat(row) * 64
+                ctx.fill(CGRect(x: 0, y: y, width: rect.width, height: 5))
+            }
+
+            // Windows & shutters
+            var rng = SeededGenerator(seed: UInt64(1200 + v * 37 + (isNight ? 99 : 0)))
+            let cols = 4
+            let rows = 4
+            let cellW = rect.width / CGFloat(cols)
+            let cellH = rect.height / CGFloat(rows)
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let wx = CGFloat(c) * cellW + 16
+                    let wy = CGFloat(r) * cellH + 14
+                    let ww: CGFloat = cellW - 32
+                    let wh: CGFloat = cellH - 26
+
+                    // Shutters on Belle Epoque variants
+                    if v < 3 {
+                        ctx.setFillColor(UIColor(red: 0.24, green: 0.36, blue: 0.32, alpha: 0.85).cgColor)
+                        ctx.fill(CGRect(x: wx - 6, y: wy, width: 5, height: wh))
+                        ctx.fill(CGRect(x: wx + ww + 1, y: wy, width: 5, height: wh))
+                    }
+
+                    let lit = isNight && Int.random(in: 0..<10, using: &rng) < 6
+                    let glassColor = lit
+                        ? UIColor(red: 1.0, green: 0.86, blue: 0.56, alpha: 1.0)
+                        : UIColor(red: 0.14, green: 0.20, blue: 0.28, alpha: 1.0)
+                    ctx.setFillColor(glassColor.cgColor)
+                    ctx.fill(CGRect(x: wx, y: wy, width: ww, height: wh))
+
+                    // Balcony railing bar
+                    ctx.setFillColor(UIColor(red: 0.18, green: 0.19, blue: 0.22, alpha: 0.9).cgColor)
+                    ctx.fill(CGRect(x: wx - 4, y: wy + wh - 6, width: ww + 8, height: 4))
+                }
+            }
+        }
+    }
+
     // MARK: - Internal Caching
 
     private static func cached(

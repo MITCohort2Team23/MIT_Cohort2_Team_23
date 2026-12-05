@@ -3,6 +3,7 @@ import SwiftUI
 struct GridRivalsFormationView: View {
     @Bindable var store: GridRivalsStore
     @State private var appeared = false
+    @State private var copiedCode = false
 
     private var circuit: CircuitData { store.selectedCircuit }
     private var readyCount: Int { store.drivers.filter(\.isReady).count }
@@ -71,12 +72,30 @@ struct GridRivalsFormationView: View {
                     .foregroundStyle(F1.muted)
             }
             Spacer()
-            Image(systemName: "doc.on.doc")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(F1.red)
-                .frame(width: 36, height: 36)
-                .background(F1.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(F1.red.opacity(0.35), lineWidth: 1))
+            Button {
+                UIPasteboard.general.string = store.roomCode ?? "APX742"
+                withAnimation(.easeOut(duration: 0.2)) { copiedCode = true }
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    withAnimation(.easeOut(duration: 0.2)) { copiedCode = false }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13, weight: .bold))
+                    if copiedCode {
+                        Text("COPIED")
+                            .font(.system(size: 9, weight: .black))
+                            .tracking(0.8)
+                    }
+                }
+                .foregroundStyle(copiedCode ? .green : F1.red)
+                .padding(.horizontal, copiedCode ? 10 : 0)
+                .frame(minWidth: 36, minHeight: 36)
+                .background((copiedCode ? Color.green : F1.red).opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke((copiedCode ? Color.green : F1.red).opacity(0.35), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
         }
         .padding(16)
         .flowCard(radius: 18)

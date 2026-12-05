@@ -15,6 +15,7 @@ struct RaceSimulationView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var sceneController = RaceSceneController()
+    @State private var audioEngine = RaceAudioEngine()
     @State private var sceneReady = false
     @State private var loadTimedOut = false
     @State private var reloadToken = 0
@@ -117,10 +118,54 @@ struct RaceSimulationView: View {
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
+            audioEngine.start()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            audioEngine.stop()
             sceneController.teardown()
+        }
+        .onChange(of: state.isPaused) { _, newPaused in
+            audioEngine.setPaused(newPaused)
+        }
+        .onChange(of: state.isUserInPitBox) { _, _ in
+            let isFin: Bool = if case .finished = store.simPhase { true } else { false }
+            audioEngine.update(
+                state: state,
+                isLightsOut: store.simPhase == .lightsOut,
+                isFinished: isFin,
+                mode: store.simulationViewMode
+            )
+        }
+        .onChange(of: state.isPittingUser) { _, _ in
+            let isFin: Bool = if case .finished = store.simPhase { true } else { false }
+            audioEngine.update(
+                state: state,
+                isLightsOut: store.simPhase == .lightsOut,
+                isFinished: isFin,
+                mode: store.simulationViewMode
+            )
+        }
+        .onChange(of: state.userTrackProgress) { _, _ in
+            let isFin: Bool = if case .finished = store.simPhase { true } else { false }
+            audioEngine.update(
+                state: state,
+                isLightsOut: store.simPhase == .lightsOut,
+                isFinished: isFin,
+                mode: store.simulationViewMode
+            )
+        }
+        .onChange(of: store.simPhase) { _, newPhase in
+            if case .ready = newPhase {
+                audioEngine.resetRaceState()
+            }
+            let isFin: Bool = if case .finished = newPhase { true } else { false }
+            audioEngine.update(
+                state: state,
+                isLightsOut: newPhase == .lightsOut,
+                isFinished: isFin,
+                mode: store.simulationViewMode
+            )
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active && isActiveRacing && !state.isPaused {

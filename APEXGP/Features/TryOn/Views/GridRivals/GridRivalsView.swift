@@ -48,8 +48,18 @@ struct GridRivalsView: View {
     @State private var appeared = false
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
+        ZStack {
+            // Subtle racing-red & graphite ambient paddock glow
+            RadialGradient(
+                colors: [F1.red.opacity(0.14), Color.clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 360
+            )
+            .ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
                 FlowBackBar(title: "TRY-ON") {
                     store.stopSimulationLoop()
                     tryOnStore.backToHome()
@@ -72,6 +82,7 @@ struct GridRivalsView: View {
             .padding(.horizontal, 18)
             .padding(.top, 8)
             .padding(.bottom, 28)
+            }
         }
         .onAppear {
             playerCount = store.playerCount

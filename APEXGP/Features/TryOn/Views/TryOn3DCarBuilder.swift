@@ -845,8 +845,8 @@ final class RaceSceneController {
             smoothUserYaw = targetUserYaw
             smoothBotYaw = targetBotYaw
         } else {
-            smoothUserYaw = lerpAngle(from: smoothUserYaw, to: targetUserYaw, t: min(1, dt * 10.0))
-            smoothBotYaw = lerpAngle(from: smoothBotYaw, to: targetBotYaw, t: min(1, dt * 10.0))
+            smoothUserYaw = lerpAngle(from: smoothUserYaw, to: targetUserYaw, t: min(1, dt * 24.0))
+            smoothBotYaw = lerpAngle(from: smoothBotYaw, to: targetBotYaw, t: min(1, dt * 24.0))
         }
 
         let uAccel = Float(state.userSpeedKmh - prevUserSpeed)
@@ -860,32 +860,46 @@ final class RaceSceneController {
         carBot.updateTyreCompound(state.botCompound)
         carYou.setRainLightBlinking(state.isPittingUser || currentStyle == .night, time: simClock)
         carBot.setRainLightBlinking(state.isPittingBot || currentStyle == .night, time: simClock)
-        carYou.applyPose(position: uPose.position, yaw: smoothUserYaw, pitch: uPitch, speedKmh: state.isPaused ? 0 : state.userSpeedKmh, dt: dt)
+        // Jack lift during active pit box service
+        let serviceFrac: Float = state.isUserInPitBox
+            ? max(0.0, min(1.0, Float(1.0 - state.userPitTimerRemaining / 2.6)))
+            : 0.0
+        let jackLift: Float = (state.isUserInPitBox && serviceFrac > 0.12 && serviceFrac < 0.84) ? 0.08 : 0.0
+        let liftedUserPos = uPose.position + SIMD3<Float>(0, jackLift, 0)
+
+        carYou.applyPose(position: liftedUserPos, yaw: smoothUserYaw, pitch: uPitch, speedKmh: state.isPaused ? 0 : state.userSpeedKmh, dt: dt)
         carBot.applyPose(position: bPose.position, yaw: smoothBotYaw, pitch: bPitch, speedKmh: state.isPaused ? 0 : state.botSpeedKmh, dt: dt)
 
-        // Pit crew animation (6 side crew + front/rear jacks)
+        // Synchronized 4-person pit crew animation:
+        // 0: Front Jack Operator, 1: Front Wheel Tech, 2: Rear Wheel Tech, 3: Supporting Tyre Tech
         let box = spline.pitBoxPose
+        let isWorking = state.isUserInPitBox && serviceFrac >= 0.10 && serviceFrac <= 0.86
+        let isClearing = state.isUserInPitBox && serviceFrac > 0.86
         for (idx, member) in pitCrew.enumerated() {
             member.isEnabled = state.isPittingUser
-            if state.isUserInPitBox {
-                let targetPos: SIMD3<Float>
-                if idx >= 6 {
-                    // Front & rear jack operators stay centered fore/aft
-                    let fore: Float = idx == 6 ? 2.45 : -2.35
-                    targetPos = box.position + box.tangent * fore
-                } else {
-                    let side: Float = idx % 2 == 0 ? -1.42 : 1.42
-                    let fore: Float = idx < 2 ? 1.50 : (idx < 4 ? -1.40 : 0.15)
-                    targetPos = box.position + box.right * side + box.tangent * fore
-                }
-                member.position = simd_mix(member.position, targetPos, SIMD3<Float>(repeating: min(1, dt * 8)))
+            guard state.isPittingUser else { continue }
+
+            let targetPos: SIMD3<Float>
+            let crouchY: Float = isWorking ? -0.18 : 0.0
+            switch idx {
+            case 0: // Front Jack Operator
+                let fore: Float = isClearing ? 3.15 : (state.isUserInPitBox ? 2.45 : 2.85)
+                targetPos = box.position + box.tangent * fore + SIMD3<Float>(0, isWorking ? -0.06 : 0, 0)
+            case 1: // Front Wheel Technician
+                let side: Float = isClearing ? -2.10 : (isWorking ? -1.32 : -1.85)
+                targetPos = box.position + box.right * side + box.tangent * 1.55 + SIMD3<Float>(0, crouchY, 0)
+            case 2: // Rear Wheel Technician
+                let side: Float = isClearing ? -2.10 : (isWorking ? -1.32 : -1.85)
+                targetPos = box.position + box.right * side + box.tangent * -1.45 + SIMD3<Float>(0, crouchY, 0)
+            default: // Supporting Tyre Technician
+                let side: Float = isClearing ? -2.75 : (isWorking ? -1.75 : -2.55)
+                let fore: Float = serviceFrac < 0.5 ? 0.85 : -0.65
+                targetPos = box.position + box.right * side + box.tangent * fore + SIMD3<Float>(0, crouchY * 0.5, 0)
             }
+            member.position = simd_mix(member.position, targetPos, SIMD3<Float>(repeating: min(1, dt * 10)))
         }
 
         // Spare tyres slide inward toward wheel corners as pit service progresses
-        let serviceFrac = state.isUserInPitBox
-            ? max(0.0, min(1.0, Float(1.0 - state.userPitTimerRemaining / 2.6)))
-            : 0.0
         let tyreCorners: [(startLat: Float, endLat: Float, fore: Float)] = [
             (-2.8, -1.05,  1.65),
             ( 2.8,  1.05,  1.65),

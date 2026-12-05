@@ -35,7 +35,7 @@ struct HomeView: View {
                         newsSection
                     }
                     .padding(.horizontal, 18)
-                    .padding(.top, 10)
+                    .padding(.top, 14)
                     .padding(.bottom, 24)
                 }
                 .transition(.opacity)
@@ -346,27 +346,28 @@ struct HomeView: View {
                 .buttonStyle(.plain)
             }
 
-            VStack(spacing: 0) {
-                ForEach(Array(previewItems.enumerated()), id: \.element.id) { index, item in
-                    HButton(feedback: .impact(weight: .light)) {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
-                            selectedArticle = item
-                            showAllNews = true
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(NewsItem.sampleFeed.prefix(6)) { item in
+                        HButton(feedback: .impact(weight: .light)) {
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
+                                selectedArticle = item
+                                showAllNews = true
+                            }
+                        } label: {
+                            EditorialNewsCard(item: item)
+                                .containerRelativeFrame(.horizontal) { length, _ in
+                                    max(length - 36, 200)
+                                }
                         }
-                    } label: {
-                        newsRow(item)
-                    }
-                    .buttonStyle(.plain)
-                    if index < previewItems.count - 1 {
-                        Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
-                            .padding(.leading, 90).padding(.trailing, 16)
+                        .buttonStyle(PressStyle())
                     }
                 }
+                .scrollTargetLayout()
+                .padding(.horizontal, 18)
             }
-            .padding(.vertical, 8)
-            .background(F1.surface.opacity(0.9))
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .overlay { RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.10), lineWidth: 1) }
+            .scrollTargetBehavior(.viewAligned)
+            .padding(.horizontal, -18)
         }
     }
 

@@ -10,6 +10,17 @@ enum NewsCategory: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum NewsSectionKind: String, CaseIterable, Identifiable {
+    case latest = "Latest News"
+    case driver = "Favourite Driver"
+    case raceWeekend = "Race Weekend Hub"
+    case techAero = "Tech & Aero"
+    case paddockQuotes = "Paddock Quotes"
+    case championship = "Team & Championship Watch"
+
+    var id: String { rawValue }
+}
+
 struct NewsItem: Identifiable, Equatable {
     let id: String
     let source: String
@@ -20,6 +31,8 @@ struct NewsItem: Identifiable, Equatable {
     let asset: String
     let category: NewsCategory
     let summary: String
+    var speaker: String? = nil
+    var sectionTag: NewsSectionKind = .latest
 
     /// Existing Home sample stories + additional sample stories per category.
     /// Replace with live feed items when an editorial backend is connected.
@@ -77,7 +90,70 @@ struct NewsItem: Identifiable, Equatable {
             color: Color(hex: "289E72"),
             asset: "news5",
             category: .features,
-            summary: "Sample editorial preview: Slipstream strategy, heavy braking zones into Turn 1, and single-stop tyre durability will define Sunday's 53-lap battle."
+            summary: "Sample editorial preview: Slipstream strategy, heavy braking zones into Turn 1, and single-stop tyre durability will define Sunday's 53-lap battle.",
+            sectionTag: .raceWeekend
+        ),
+        NewsItem(
+            id: "n6",
+            source: "Abu Dhabi GP",
+            age: "1h ago",
+            title: "Abu Dhabi GP weekend schedule, weather & tyre compounds",
+            icon: "calendar",
+            color: Color(hex: "27F4D2"),
+            asset: "news6",
+            category: .features,
+            summary: "Softest C3-C4-C5 compounds return to Yas Marina for the 2026 season finale under floodlights.",
+            sectionTag: .raceWeekend
+        ),
+        NewsItem(
+            id: "n7",
+            source: "Ferrari",
+            age: "3h ago",
+            title: "We left nothing on the table in qualifying prep",
+            icon: "quote.bubble.fill",
+            color: Color(hex: "E8002D"),
+            asset: "news7",
+            category: .drivers,
+            summary: "Charles Leclerc reflects on Ferrari's final-round setup direction ahead of Friday practice in Abu Dhabi.",
+            speaker: "Charles Leclerc",
+            sectionTag: .paddockQuotes
+        ),
+        NewsItem(
+            id: "n8",
+            source: "McLaren",
+            age: "4h ago",
+            title: "Every tenth counts when the title goes down to the wire",
+            icon: "quote.bubble.fill",
+            color: Color(hex: "FF8000"),
+            asset: "news8",
+            category: .drivers,
+            summary: "Lando Norris discusses McLaren's tyre warm-up focus for the twilight qualifying session.",
+            speaker: "Lando Norris",
+            sectionTag: .paddockQuotes
+        ),
+        NewsItem(
+            id: "n9",
+            source: "Championship",
+            age: "5h ago",
+            title: "How Yas Marina's layout decides the constructors' fight",
+            icon: "trophy.fill",
+            color: Color(hex: "F59E0B"),
+            asset: "news9",
+            category: .teams,
+            summary: "Yas Marina's long straights and low-speed Sector 3 create a classic downforce trade-off for the season finale.",
+            sectionTag: .championship
+        ),
+        NewsItem(
+            id: "n10",
+            source: "Red Bull",
+            age: "6h ago",
+            title: "Verstappen targets clean air and strong Sector 2 pace",
+            icon: "person.fill",
+            color: Color(hex: "3671C6"),
+            asset: "news10",
+            category: .drivers,
+            summary: "Max Verstappen's long-run pace in final practice simulations shows strong traction out of Turn 9.",
+            sectionTag: .driver
         )
     ]
 }

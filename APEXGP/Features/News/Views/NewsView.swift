@@ -1,7 +1,15 @@
 import SwiftUI
 
+struct NewsSeeAllPayload: Identifiable {
+    let id = UUID()
+    let title: String
+    let items: [NewsItem]
+}
+
 struct NewsView: View {
     @State private var viewModel: NewsViewModel
+    @AppStorage("favouriteDriverIDs") private var favouriteDriverIDsRaw = "LEC,VER,NOR,HAM"
+    @State private var seeAllPayload: NewsSeeAllPayload?
     let onBack: () -> Void
 
     init(initialArticle: NewsItem? = nil, onBack: @escaping () -> Void) {
@@ -14,31 +22,78 @@ struct NewsView: View {
             Backdrop()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 22) {
                     header
-                    if viewModel.isSearchVisible {
-                        CapsuleSearchField(prompt: "Search news, teams, drivers...", text: $viewModel.searchQuery)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                    categoryStrip
+                        .padding(.horizontal, 18)
 
-                    if let featured = viewModel.featuredItem {
-                        featuredCard(featured)
-                    }
-
-                    if viewModel.listItems.isEmpty && viewModel.featuredItem == nil {
-                        emptyState
-                    } else {
-                        LazyVStack(spacing: 10) {
-                            ForEach(viewModel.listItems) { item in
-                                newsListCard(item)
-                            }
+                    NewsSectionView(
+                        title: "LATEST NEWS",
+                        items: viewModel.latestSectionItems,
+                        onSelect: { viewModel.selectedArticle = $0 },
+                        onSeeAll: {
+                            seeAllPayload = NewsSeeAllPayload(title: "Latest News", items: viewModel.latestSectionItems)
                         }
-                    }
+                    )
+
+                    NewsSectionView(
+                        title: viewModel.driverSectionTitle(from: favouriteDriverIDsRaw).uppercased(),
+                        items: viewModel.driverSectionItems(from: favouriteDriverIDsRaw),
+                        onSelect: { viewModel.selectedArticle = $0 },
+                        onSeeAll: {
+                            seeAllPayload = NewsSeeAllPayload(
+                                title: viewModel.driverSectionTitle(from: favouriteDriverIDsRaw),
+                                items: viewModel.driverSectionItems(from: favouriteDriverIDsRaw)
+                            )
+                        }
+                    )
+
+                    NewsSectionView(
+                        title: "RACE WEEKEND HUB",
+                        items: viewModel.raceWeekendSectionItems,
+                        onSelect: { viewModel.selectedArticle = $0 },
+                        onSeeAll: {
+                            seeAllPayload = NewsSeeAllPayload(title: "Race Weekend Hub", items: viewModel.raceWeekendSectionItems)
+                        }
+                    )
+
+                    NewsSectionView(
+                        title: "TECH & AERO",
+                        items: viewModel.techAeroSectionItems,
+                        onSelect: { viewModel.selectedArticle = $0 },
+                        onSeeAll: {
+                            seeAllPayload = NewsSeeAllPayload(title: "Tech & Aero", items: viewModel.techAeroSectionItems)
+                        }
+                    )
+
+                    NewsSectionView(
+                        title: "PADDOCK QUOTES",
+                        items: viewModel.paddockQuotesSectionItems,
+                        isQuoteSection: true,
+                        onSelect: { viewModel.selectedArticle = $0 },
+                        onSeeAll: {
+                            seeAllPayload = NewsSeeAllPayload(title: "Paddock Quotes", items: viewModel.paddockQuotesSectionItems)
+                        }
+                    )
+
+                    NewsSectionView(
+                        title: "TEAM & CHAMPIONSHIP WATCH",
+                        items: viewModel.championshipSectionItems,
+                        onSelect: { viewModel.selectedArticle = $0 },
+                        onSeeAll: {
+                            seeAllPayload = NewsSeeAllPayload(title: "Team & Championship Watch", items: viewModel.championshipSectionItems)
+                        }
+                    )
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
+                .padding(.top, 12)
                 .padding(.bottom, 28)
+            }
+        }
+        .fullScreenCover(item: $seeAllPayload) { payload in
+            FilteredNewsListView(title: payload.title, items: payload.items) { article in
+                seeAllPayload = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    viewModel.selectedArticle = article
+                }
             }
         }
         .sheet(item: $viewModel.selectedArticle) { article in

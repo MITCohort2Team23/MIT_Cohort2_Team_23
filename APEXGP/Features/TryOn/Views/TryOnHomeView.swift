@@ -73,7 +73,7 @@ struct TryOnHomeView: View {
 
                         Spacer()
 
-                        Image(systemName: "arrow.up.right")
+                        Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)

@@ -96,6 +96,86 @@ final class TrackSpline {
             positions.append(simd_mix(a, b, SIMD3<Float>(repeating: frac)))
         }
 
+        // Helper for 2D XZ segment-segment intersection (detects figure-8 crossovers like Suzuka)
+        func segmentsIntersectXZ(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>) -> Bool {
+            func ccw(_ p1: SIMD3<Float>, _ p2: SIMD3<Float>, _ p3: SIMD3<Float>) -> Bool {
+                (p3.z - p1.z) * (p2.x - p1.x) > (p2.z - p1.z) * (p3.x - p1.x)
+            }
+            return ccw(a, c, d) != ccw(b, c, d) && ccw(a, b, c) != ccw(a, b, d)
+        }
+
+        func cyclicIndexDist(_ a: Int, _ b: Int) -> Int {
+            let d = abs(a - b)
+            return min(d, sampleCount - d)
+        }
+
+        // 1. Detect true figure-8 crossover (e.g. Japanese GP / Suzuka)
+        var crossingPair: (lower: Int, upper: Int)? = nil
+        outerSearch: for i in 0..<max(0, sampleCount - 35) {
+            let a = positions[i]
+            let b = positions[(i + 1) % sampleCount]
+            let dir1 = simd_normalize(SIMD2<Float>(b.x - a.x, b.z - a.z))
+            for j in (i + 35)..<sampleCount {
+                if sampleCount - (j - i) < 35 { continue }
+                let c = positions[j]
+                let d = positions[(j + 1) % sampleCount]
+                if segmentsIntersectXZ(a, b, c, d) {
+                    let dir2 = simd_normalize(SIMD2<Float>(d.x - c.x, d.z - c.z))
+                    // True bridge crossing has a clear angle (> 30 deg), not a parallel hairpin seam
+                    if abs(simd_dot(dir1, dir2)) < 0.86 {
+                        // Keep the pit-zone / start-finish side at y = 0; elevate the opposite span
+                        let iDistToPit = min(i, sampleCount - i)
+                        let jDistToPit = min(j, sampleCount - j)
+                        crossingPair = iDistToPit <= jDistToPit ? (i, j) : (j, i)
+                        break outerSearch
+                    }
+                }
+            }
+        }
+
+        // 2. Adaptive worldScale for tight/narrow circuits so parallel straights & barriers never overlap
+        var minNonCrossingDist: Float = .greatestFiniteMagnitude
+        for i in stride(from: 0, to: sampleCount, by: 2) {
+            for j in stride(from: i + 24, to: sampleCount, by: 2) {
+                if sampleCount - (j - i) < 24 { continue }
+                if let cross = crossingPair {
+                    if (cyclicIndexDist(i, cross.lower) < 24 && cyclicIndexDist(j, cross.upper) < 24) ||
+                       (cyclicIndexDist(i, cross.upper) < 24 && cyclicIndexDist(j, cross.lower) < 24) {
+                        continue
+                    }
+                }
+                let dist = simd_length(positions[i] - positions[j])
+                if dist < minNonCrossingDist {
+                    minNonCrossingDist = dist
+                }
+            }
+        }
+
+        let targetClearance: Float = 14.5
+        let scaleBoost: Float = minNonCrossingDist < targetClearance
+            ? min(2.15, max(1.0, targetClearance / max(3.8, minNonCrossingDist)))
+            : 1.0
+        var adjustedTotalLen = totalLen
+        if scaleBoost > 1.01 {
+            for i in 0..<sampleCount {
+                positions[i].x *= scaleBoost
+                positions[i].z *= scaleBoost
+            }
+            adjustedTotalLen *= scaleBoost
+        }
+
+        // 3. Apply smooth raised-cosine 3D overpass bridge elevation for figure-8 crossover
+        if let cross = crossingPair {
+            let bridgeHeight: Float = 5.6
+            let halfSpan = 30
+            for offset in -halfSpan...halfSpan {
+                let idx = (cross.upper + offset + sampleCount) % sampleCount
+                let ratio = Float(abs(offset)) / Float(halfSpan)
+                let elev = bridgeHeight * 0.5 * (1.0 + cos(.pi * ratio))
+                positions[idx].y = max(positions[idx].y, elev)
+            }
+        }
+
         // Determine signed area to guarantee consistent outward "right" vector for pit lane
         var signedArea: Float = 0
         for i in 0..<sampleCount {
@@ -208,7 +288,7 @@ final class TrackSpline {
 
         return TrackSpline(
             samples: samples,
-            totalLength: totalLen,
+            totalLength: adjustedTotalLen,
             boundsCenter: center,
             boundsRadius: radius,
             tracksideCameras: tracksideCams,
@@ -396,8 +476,9 @@ enum TryOn3DTrackBuilder {
         // 6. Gravel traps on outside of tight corners
         addGravelTraps(to: root, spline: spline, halfWidth: halfW)
 
-        // 7. Continuous Armco barriers & tyre walls
+        // 7. Continuous Armco barriers & tyre walls + 3D overpass bridge deck/pillars (Suzuka)
         addSafetyBarriers(to: root, spline: spline)
+        addOverpassBridge(to: root, spline: spline, halfWidth: halfW)
 
         // 8. Pit complex (pit lane, pit wall, speed line, garages, doors, pit box)
         addPitComplex(to: root, spline: spline)
@@ -587,6 +668,25 @@ enum TryOn3DTrackBuilder {
 
             let pA = sA.position + sA.right * latA
             let pB = sB.position + sB.right * latB
+
+            // Guard: skip any barrier segment that would slice across another track section at the same elevation
+            let mid = (pA + pB) * 0.5
+            let minWallTrackClearSq = (spline.trackWidth * 0.62) * (spline.trackWidth * 0.62)
+            var clipsOtherTrack = false
+            for k in 0..<count {
+                let dIdx = abs(k - i)
+                let cyc = min(dIdx, count - dIdx)
+                if cyc < 14 { continue }
+                let other = spline.samples[k].position
+                if abs(mid.y - other.y) > 3.2 { continue }
+                let dx = mid.x - other.x
+                let dz = mid.z - other.z
+                if (dx * dx + dz * dz) < minWallTrackClearSq {
+                    clipsOtherTrack = true
+                    break
+                }
+            }
+            if clipsOtherTrack { continue }
             let pAOut = pA + sA.right * (signA * thickness)
             let pBOut = pB + sB.right * (signB * thickness)
 
@@ -729,6 +829,7 @@ enum TryOn3DTrackBuilder {
             let sA = spline.samples[i]
             let sB = spline.samples[(i + 1) % count]
             guard sA.curvature > 0.45 else { continue }
+            guard sA.position.y < 0.25 && sB.position.y < 0.25 else { continue }
             if sA.s >= 0.87 || sA.s <= 0.11 { continue }
 
             let tPrev = spline.samples[(i - 3 + count) % count].tangent
@@ -822,6 +923,87 @@ enum TryOn3DTrackBuilder {
                 doubleSided: true
             )
             root.addChild(ModelEntity(mesh: tyreWallMesh, materials: [tyreWallMat]))
+        }
+    }
+
+    // MARK: - 3D Overpass Bridge Deck & Support Pillars (Figure-8 Circuits like Suzuka)
+
+    private static func addOverpassBridge(to root: Entity, spline: TrackSpline, halfWidth: Float) {
+        let count = spline.samples.count
+        let elevatedIndices = (0..<count).filter { spline.samples[$0].position.y > 0.35 }
+        guard elevatedIndices.count >= 4 else { return }
+
+        let concreteMat = RaceTextureLibrary.pbr(
+            color: UIColor(red: 0.24, green: 0.25, blue: 0.29, alpha: 1.0),
+            roughness: 0.82,
+            metallic: 0.10,
+            doubleSided: true
+        )
+
+        // Bridge underside soffit beneath the elevated asphalt
+        if let soffit = generateRibbonMesh(
+            spline: spline,
+            innerOffset: -(halfWidth + 0.8),
+            outerOffset: halfWidth + 0.8,
+            y: -0.36,
+            closed: false,
+            rangeIndices: elevatedIndices,
+            metersPerRepeat: 8.0
+        ) {
+            root.addChild(ModelEntity(mesh: soffit, materials: [concreteMat]))
+        }
+
+        // Solid bridge parapet walls along both edges of the elevated span
+        for side in [-1.0 as Float, 1.0 as Float] {
+            if let parapet = generateWallMesh(
+                spline: spline,
+                lateral: { _ in side * (halfWidth + 0.55) },
+                height: 0.95,
+                baseY: -0.36,
+                thickness: 0.35,
+                filter: { $0.position.y > 0.35 }
+            ) {
+                root.addChild(ModelEntity(mesh: parapet, materials: [concreteMat]))
+            }
+        }
+
+        // Concrete support columns under the bridge (validated to stay clear of the underpass road)
+        let pillarMinClear = spline.trackWidth * 0.68
+        for idx in stride(from: 0, to: elevatedIndices.count, by: 6) {
+            let sampleIdx = elevatedIndices[idx]
+            let s = spline.samples[sampleIdx]
+            let h = s.position.y - 0.32
+            guard h > 1.2 else { continue }
+
+            for side in [-1.0 as Float, 1.0 as Float] {
+                let colBase = SIMD3<Float>(
+                    s.position.x + s.right.x * (side * (halfWidth + 0.45)),
+                    0,
+                    s.position.z + s.right.z * (side * (halfWidth + 0.45))
+                )
+                // Make sure column doesn't land on the lower crossing road
+                var clearOfLowerRoad = true
+                for k in 0..<count {
+                    let cyc = min(abs(k - sampleIdx), count - abs(k - sampleIdx))
+                    if cyc < 18 { continue }
+                    let other = spline.samples[k].position
+                    let dx = colBase.x - other.x
+                    let dz = colBase.z - other.z
+                    if (dx * dx + dz * dz) < (pillarMinClear * pillarMinClear) {
+                        clearOfLowerRoad = false
+                        break
+                    }
+                }
+                guard clearOfLowerRoad else { continue }
+
+                let col = ModelEntity(
+                    mesh: MeshResource.generateBox(width: 0.95, height: h, depth: 1.15, cornerRadius: 0.08),
+                    materials: [concreteMat]
+                )
+                col.position = SIMD3<Float>(colBase.x, h * 0.5, colBase.z)
+                col.orientation = simd_quatf(angle: atan2(s.tangent.x, s.tangent.z), axis: SIMD3<Float>(0, 1, 0))
+                root.addChild(col)
+            }
         }
     }
 

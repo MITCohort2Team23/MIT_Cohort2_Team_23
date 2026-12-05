@@ -8,6 +8,7 @@ struct HomeView: View {
     @AppStorage("userName") private var userName = "Ameya"
     @State private var showSchedule = false
     @State private var showAllNews = false
+    @State private var showFavouriteSheet = false
     @State private var selectedArticle: NewsItem?
 
     /// Ordered favourite driver ids, persisted so the selection survives navigation and relaunches.
@@ -46,6 +47,9 @@ struct HomeView: View {
         }
         .fullScreenCover(isPresented: $showSchedule) {
             ScheduleView()
+        }
+        .sheet(isPresented: $showFavouriteSheet) {
+            FavouriteDriversSheet(favouriteDriverIDsRaw: $favouriteDriverIDsRaw)
         }
     }
 
@@ -286,7 +290,24 @@ struct HomeView: View {
             HStack(spacing: 8) {
                 Image(systemName: "star.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 22, height: 22).background(F1.red, in: RoundedRectangle(cornerRadius: 6))
-                Text("FAVOURITE DRIVER").font(.system(size: 15, weight: .medium)).tracking(2).foregroundStyle(.white)
+                Text("FAVOURITE DRIVERS").font(.system(size: 15, weight: .medium)).tracking(2).foregroundStyle(.white)
+                Spacer()
+                HButton(feedback: .selection) {
+                    showFavouriteSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text("Edit")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(F1.red)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(F1.red.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().stroke(F1.red.opacity(0.38), lineWidth: 1))
+                }
+                .buttonStyle(PressStyle())
             }
 
             TabView(selection: $selectedFavourite) {

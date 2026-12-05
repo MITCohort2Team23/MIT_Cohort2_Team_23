@@ -556,6 +556,8 @@ final class RaceSceneController {
     private var smoothLookTarget = SIMD3<Float>(0, 0, 0)
     private var smoothUserYaw: Float = 0
     private var smoothBotYaw: Float = 0
+    private var smoothUserLane: Float = 0
+    private var smoothBotLane: Float = 0
     private var smoothUserProgress: Float = 0
     private var smoothBotProgress: Float = 0
     private var prevUserSpeed: Int = 0
@@ -820,12 +822,17 @@ final class RaceSceneController {
 
         let rawDiff = abs(state.userTrackProgress - state.botTrackProgress)
         let wrappedDiff = min(rawDiff, 1.0 - rawDiff)
-        let proximity = max(0.0, min(1.0, (0.07 - Float(wrappedDiff)) / 0.05))
-        let userLaneOffset: Float = -1.45 * proximity
-        let botLaneOffset: Float = 1.45 * proximity
+        let trackLength = max(80.0, spline.totalLength)
+        let minLongArc: Float = 6.6 / trackLength
 
         let targetUserS = Float(state.userTrackProgress)
-        let targetBotS = Float(state.botTrackProgress)
+        var targetBotS = Float(state.botTrackProgress)
+
+        // Pit-lane single-file queuing when both cars are in the pit lane together
+        if state.userPitBlend > 0.30 && state.botPitBlend > 0.30 && Float(wrappedDiff) < minLongArc {
+            targetBotS = (targetUserS - minLongArc + 1.0).truncatingRemainder(dividingBy: 1.0)
+        }
+
         if !hasInitializedCamera {
             smoothUserProgress = targetUserS
             smoothBotProgress = targetBotS
@@ -835,8 +842,25 @@ final class RaceSceneController {
             smoothBotProgress = lerpProgress(from: smoothBotProgress, to: targetBotS, t: rate)
         }
 
-        let uPose = spline.carPose(at: smoothUserProgress, pitBlend: Float(state.userPitBlend), raceLaneOffset: userLaneOffset)
-        let bPose = spline.carPose(at: smoothBotProgress, pitBlend: Float(state.botPitBlend), raceLaneOffset: botLaneOffset)
+        // 3D elevation-aware proximity so bridge over/underpass cars don't falsely shift lanes
+        let uElev = spline.sample(at: smoothUserProgress).position.y
+        let bElev = spline.sample(at: smoothBotProgress).position.y
+        let sameLevel = abs(uElev - bElev) < 2.5
+        let proximity: Float = sameLevel ? max(0.0, min(1.0, (0.075 - Float(wrappedDiff)) / 0.05)) : 0.0
+        let targetUserLane: Float = -1.75 * proximity
+        let targetBotLane: Float = 1.75 * proximity
+
+        if !hasInitializedCamera {
+            smoothUserLane = targetUserLane
+            smoothBotLane = targetBotLane
+        } else {
+            let laneRate = min(1, dt * 7.5)
+            smoothUserLane += (targetUserLane - smoothUserLane) * laneRate
+            smoothBotLane += (targetBotLane - smoothBotLane) * laneRate
+        }
+
+        let uPose = spline.carPose(at: smoothUserProgress, pitBlend: Float(state.userPitBlend), raceLaneOffset: smoothUserLane)
+        let bPose = spline.carPose(at: smoothBotProgress, pitBlend: Float(state.botPitBlend), raceLaneOffset: smoothBotLane)
 
         let targetUserYaw = atan2(uPose.tangent.x, uPose.tangent.z)
         let targetBotYaw = atan2(bPose.tangent.x, bPose.tangent.z)
@@ -853,8 +877,10 @@ final class RaceSceneController {
         let bAccel = Float(state.botSpeedKmh - prevBotSpeed)
         prevUserSpeed = state.userSpeedKmh
         prevBotSpeed = state.botSpeedKmh
-        let uPitch = max(-0.03, min(0.03, -uAccel * 0.0015))
-        let bPitch = max(-0.03, min(0.03, -bAccel * 0.0015))
+        let uSlope = -asin(max(-0.30, min(0.30, uPose.tangent.y)))
+        let bSlope = -asin(max(-0.30, min(0.30, bPose.tangent.y)))
+        let uPitch = uSlope + max(-0.03, min(0.03, -uAccel * 0.0015))
+        let bPitch = bSlope + max(-0.03, min(0.03, -bAccel * 0.0015))
 
         carYou.updateTyreCompound(state.userCompound)
         carBot.updateTyreCompound(state.botCompound)
@@ -1000,7 +1026,8 @@ final class RaceSceneController {
             let prevSpd = prevMultiSpeeds[car.id] ?? car.speedKmh
             let accel = Float(car.speedKmh - prevSpd)
             prevMultiSpeeds[car.id] = car.speedKmh
-            let pitch = max(-0.03, min(0.03, -accel * 0.0015))
+            let slopePitch = -asin(max(-0.30, min(0.30, pose.tangent.y)))
+            let pitch = slopePitch + max(-0.03, min(0.03, -accel * 0.0015))
 
             rig.updateTyreCompound(car.compound)
             rig.setRainLightBlinking(car.isInPit || currentStyle == .night, time: simClock)

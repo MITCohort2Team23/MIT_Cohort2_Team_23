@@ -32,6 +32,9 @@ struct StrategySetupView: View {
                 circuitOverviewCard
                     .reveal(appeared, 1)
 
+                lightingModeSection
+                    .reveal(appeared, 1)
+
                 pitStopsSection
                     .reveal(appeared, 2)
 
@@ -70,8 +73,8 @@ struct StrategySetupView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.10), lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(circuit.flag)
+                HStack(spacing: 8) {
+                    CountryCodeBadge(code: circuit.countryCode)
                     Text(circuit.grandPrixName)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
@@ -94,6 +97,46 @@ struct StrategySetupView: View {
         }
         .padding(14)
         .flowCard(radius: 18)
+    }
+
+    private var lightingModeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionTitle("TRACK TIME OF DAY")
+                Spacer()
+                Text(store.lightingStyle.displayName.uppercased())
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(store.lightingStyle.accentColor)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(RaceEnvironmentStyle.allCases) { style in
+                    let selected = store.lightingStyle == style
+                    HButton(feedback: .selection) {
+                        store.setLightingStyle(style)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: style.icon)
+                                .font(.system(size: 12, weight: .bold))
+                            Text(style.displayName)
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(selected ? .white : F1.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            selected ? style.accentColor.opacity(0.24) : F1.surface,
+                            in: RoundedRectangle(cornerRadius: 12)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(selected ? style.accentColor : .white.opacity(0.08), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+        }
     }
 
     private func metaPill(icon: String, text: String) -> some View {
@@ -262,14 +305,7 @@ struct StrategySetupView: View {
                                 }
                             } label: {
                                 HStack(spacing: 6) {
-                                    ZStack {
-                                        Circle()
-                                            .stroke(compound.color, lineWidth: 2.5)
-                                            .frame(width: 18, height: 18)
-                                        Text(compound.shortCode)
-                                            .font(.system(size: 9, weight: .black))
-                                            .foregroundStyle(compound.color)
-                                    }
+                                    TyreCompoundBadge(compound: compound, size: 20)
                                     Text(compound.name)
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(selected ? .white : F1.muted)

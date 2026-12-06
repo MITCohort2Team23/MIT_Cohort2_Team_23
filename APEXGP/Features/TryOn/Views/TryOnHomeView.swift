@@ -95,8 +95,7 @@ struct TryOnHomeView: View {
                     Spacer(minLength: 10)
 
                     HStack(spacing: 8) {
-                        Text(circuit.flag)
-                            .font(.system(size: 16))
+                        CountryCodeBadge(code: circuit.countryCode)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(circuit.grandPrixName)
                                 .font(.system(size: 12, weight: .bold))

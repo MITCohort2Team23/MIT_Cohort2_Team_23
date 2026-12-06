@@ -25,7 +25,11 @@ struct GridRivalsFlowView: View {
             case .reactionRush:
                 GridRivalsReactionView(store: store).flowTransition()
             case .raceSimulation:
-                GridRivalsRaceView(store: store).flowTransition()
+                GridRivalsRaceView(store: store)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 1.06)),
+                        removal: .opacity
+                    ))
             case .finalClassification:
                 GridRivalsResultsView(tryOnStore: tryOnStore, store: store).flowTransition()
             }

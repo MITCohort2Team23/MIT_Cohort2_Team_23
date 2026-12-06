@@ -52,16 +52,27 @@ struct RootTabView: View {
         _tryOnStore = State(initialValue: TryOnStore(circuitSelection: sharedCircuit))
     }
 
+    private var isImmersive: Bool {
+        tab == .tryon && tryOnStore.isImmersive
+    }
+
     var body: some View {
         ZStack {
             F1.background.ignoresSafeArea()
 
             switch tab {
             case .home:
-                HomeView(onOpenTelemetry: {
-                    telemetry.open(DemoMatchup.shared)
-                    tab = .telemetry
-                })
+                HomeView(
+                    tryOnStore: tryOnStore,
+                    onOpenTelemetry: {
+                        telemetry.open(DemoMatchup.shared)
+                        tab = .telemetry
+                    },
+                    onStartSimulation: {
+                        tryOnStore.quickStartSimulation()
+                        tab = .tryon
+                    }
+                )
             case .telemetry:
                 TelemetryFlowView(model: telemetry)
             case .tryon:
@@ -70,8 +81,31 @@ struct RootTabView: View {
                 StandingsView(store: standingsStore)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isImmersive {
+                tabBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: isImmersive)
+        .statusBarHidden(isImmersive)
+        .persistentSystemOverlays(isImmersive ? .hidden : .automatic)
         .sensoryFeedback(.impact(weight: .light), trigger: tab)
+        .onAppear {
+            #if DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-TryOnTab") {
+                tab = .tryon
+            }
+            if args.contains("-TryOnAutoSim") {
+                tab = .tryon
+                tryOnStore.startRace()
+                if args.contains("-TryOnAutoStart") {
+                    tryOnStore.beginSimulation()
+                }
+            }
+            #endif
+        }
     }
 
     private var tabBar: some View {

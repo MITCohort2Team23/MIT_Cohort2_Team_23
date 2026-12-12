@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import Foundation
 
 struct RaceCameraOrbit: Equatable {

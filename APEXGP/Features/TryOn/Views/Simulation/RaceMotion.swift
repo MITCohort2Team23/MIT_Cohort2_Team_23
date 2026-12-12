@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import Foundation
 
 /// Resample the 20 Hz store on the renderer clock, including the lap wrap.

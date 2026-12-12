@@ -1,4 +1,5 @@
 #!/bin/bash
+# Created by Ameya Palamwar
 set -euo pipefail
 
 if [[ "$(uname -s)" != Darwin ]]; then

@@ -1,6 +1,15 @@
+<<<<<<< HEAD
 {
   "info" : {
     "author" : "xcode",
     "version" : 1
   }
 }
+=======
+{
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
+>>>>>>> a8465e09837115a82c87016604c71738d774ef19

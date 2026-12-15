@@ -101,7 +101,7 @@ struct DriverSelectView: View {
 
                 Menu {
                     ForEach(model.supportedYears, id: \.self) { yr in
-                        Button("\(yr) Season") { model.setYear(yr) }
+                        Button("\(String(yr)) Season") { model.setYear(yr) }
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -122,7 +122,7 @@ struct DriverSelectView: View {
             if model.sessionsLoading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini).tint(F1.red)
-                    Text("Loading \(model.selectedYear) sessions...")
+                    Text("Loading \(String(model.selectedYear)) sessions...")
                         .font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
                 }
                 .padding(.vertical, 4)

@@ -1,7 +1,11 @@
+// Created by Ameya Palamwar
 import SwiftUI
 
 struct GridRivalsReactionView: View {
     @Bindable var store: GridRivalsStore
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var compact: Bool { verticalSizeClass == .compact }
 
     private enum Phase {
         case lightingUp(litCount: Int)
@@ -25,7 +29,7 @@ struct GridRivalsReactionView: View {
             )
             .ignoresSafeArea()
 
-            VStack(spacing: 24) {
+            VStack(spacing: compact ? 6 : 24) {
                 HStack {
                     FlowBackBar(title: "Grid Formation") {
                         sequenceTask?.cancel()
@@ -36,25 +40,42 @@ struct GridRivalsReactionView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
 
-                Spacer()
-
                 if case .gridAssigned = phase {
-                    startingGridSummary
-                        .padding(.horizontal, 18)
+                    ViewThatFits(in: .vertical) {
+                        startingGridSummary
+                            .fixedSize(horizontal: false, vertical: true)
+                        ScrollView {
+                            startingGridSummary.padding(.bottom, 16)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .frame(maxHeight: .infinity)
                 } else {
-                    reactionGantryStage
-                        .padding(.horizontal, 18)
+                    Button(action: handleTap) {
+                        reactionGantryStage
+                            .padding(.horizontal, 18)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-
-                Spacer()
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            handleTap()
-        }
         .onAppear {
-            startSequence()
+            if store.hasSubmittedReaction {
+                phase = .gridAssigned
+            } else if scenePhase == .active {
+                startSequence()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard store.step == .reactionRush, !store.hasSubmittedReaction else { return }
+            sequenceTask?.cancel()
+            phase = .lightingUp(litCount: 0)
+            if newPhase == .active {
+                store.startReactionRush()
+                startSequence()
+            }
         }
         .onDisappear {
             sequenceTask?.cancel()
@@ -83,7 +104,7 @@ struct GridRivalsReactionView: View {
     }
 
     private var reactionGantryStage: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: compact ? 8 : 26) {
             Text(store.selectedCircuit.grandPrixName.uppercased())
                 .font(.system(size: 11, weight: .black))
                 .tracking(2.2)
@@ -98,7 +119,7 @@ struct GridRivalsReactionView: View {
 
                     RoundedRectangle(cornerRadius: 14)
                         .fill(Color.black.opacity(0.75))
-                        .frame(height: 68)
+                        .frame(height: compact ? 44 : 68)
                         .overlay(
                             Circle()
                                 .fill(lightColor)
@@ -115,8 +136,8 @@ struct GridRivalsReactionView: View {
                     .foregroundStyle(isLightsOut ? F1.green : .white)
 
                 Text(isLightsOut
-                     ? "Tap anywhere right now!"
-                     : "Wait for all five lights to go out.\nThen tap anywhere.")
+                     ? "Tap here right now!"
+                     : "Wait for all five lights to go out.\nThen tap here.")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(F1.muted)
                     .multilineTextAlignment(.center)
@@ -177,7 +198,8 @@ struct GridRivalsReactionView: View {
             }
 
             RedPillButton(label: "Launch Multiplayer Race", icon: "play.fill") {
-                store.launchMultiplayerRace()
+                guard store.step == .reactionRush else { return }
+                store.launchMultiplayerRace(waitForScene: true)
             }
         }
     }
@@ -185,6 +207,7 @@ struct GridRivalsReactionView: View {
     // MARK: - Logic
 
     private func handleTap() {
+        guard scenePhase == .active, store.step == .reactionRush else { return }
         switch phase {
         case .lightingUp, .waitingForLightsOut:
             sequenceTask?.cancel()
@@ -202,6 +225,7 @@ struct GridRivalsReactionView: View {
         sequenceTask?.cancel()
         sequenceTask = Task { @MainActor in
             for count in 1...5 {
+                guard !Task.isCancelled else { return }
                 phase = .lightingUp(litCount: count)
                 try? await Task.sleep(for: .milliseconds(650))
                 if Task.isCancelled { return }

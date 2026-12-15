@@ -1,0 +1,321 @@
+@MainActor
+extension TryOnStore {
+    func advanceForAudit(toLap lap: Int) {
+        raceClockSeconds = (timeline?.userCumulative[lap - 1] ?? 0) + selectedCircuit.baseLapTime * 0.25
+        simPhase = .running
+        refreshRaceState()
+    }
+
+    func runAcrossFinishForAudit() {
+        raceClockSeconds = max(timeline?.userCumulative.last ?? 0, timeline?.botCumulative.last ?? 0) - 0.05
+        simPhase = .running
+        refreshRaceState()
+        startSimulationLoop()
+    }
+}
+
+@MainActor
+extension GridRivalsStore {
+    func runAcrossFinishForAudit() {
+        raceClockSeconds = (timeline?.finishClock ?? 0) - 0.05
+    }
+}
+
+@main
+struct Audit {
+    @MainActor static func main() async {
+        precondition(RacePlayback.next(after: 4) == 1)
+        precondition(RaceEnvironmentStyle.day.next == .dusk)
+        precondition(RaceEnvironmentStyle.dusk.next == .night)
+
+        precondition(RaceEnvironmentStyle.night.next == .day)
+        precondition(RaceEnvironmentStyle(weather: "Sunset").skyName == "RaceDusk")
+        precondition(RaceEnvironmentStyle(weather: "Twilight").skyName == "RaceDusk")
+        precondition(RaceEnvironmentStyle(weather: "Night race").skyName == "RaceNight")
+        precondition(RaceEnvironmentStyle(weather: "Sunny").skyName == "RaceDay")
+        for (style, elevation) in [(RaceEnvironmentStyle.day, Float(47.87)), (.dusk, 8.6)] {
+            guard let ray = style.solarDirection else { preconditionFailure("Solar halo is missing its world direction") }
+            precondition(ray.x == 0 && ray.z < 0)
+            precondition(abs((ray * ray).sum() - 1) < 0.00001)
+            precondition(abs(asin(ray.y) * 180 / .pi - elevation) < 0.001)
+        }
+        precondition(RaceEnvironmentStyle.night.solarDirection == nil)
+        print("PASS: Day and Dusk share a normalized panorama/sun direction, Night has no solar halo")
+        await PhotoCache.check()
+        var orbit = RaceCameraOrbit()
+        precondition(orbit.isDefault)
+        let defaultPlacement = orbit.placement(back: 7.1, height: 2.45, grade: 0.2)
+        precondition(defaultPlacement.radius == 7.1 && defaultPlacement.height == 1.8 && defaultPlacement.aimBlend == 0)
+        orbit.zoom(by: .nan)
+        orbit.drag(horizontal: .infinity, vertical: 0)
+        precondition(orbit.isDefault)
+        for _ in 0..<2000 {
+            orbit.drag(horizontal: 21, vertical: 25)
+            orbit.zoom(by: 1.04)
+            let pose = orbit.placement(back: 7.1, height: 2.45, grade: 0.2)
+            precondition(abs(orbit.yaw) <= 2 * .pi && pose.radius >= 7.1 * 0.72)
+            precondition(pose.height >= 1.8 && (0...1).contains(pose.aimBlend))
+        }
+        precondition(orbit.lift == 6 && orbit.distanceScale == 0.72)
+        for _ in 0..<2000 { orbit.zoom(by: 0.97) }
+        precondition(orbit.distanceScale == 1.48)
+        orbit.drag(horizontal: 0, vertical: -3000)
+        precondition(orbit.lift == -1)
+        orbit = RaceCameraOrbit()
+        precondition(orbit.isDefault)
+        print("PASS: Chase camera orbit wrapping, clearance, zoom limits and reset")
+        checkDome()
+        var grove = Grove()
+        for i in 0..<45 {
+            grove.add(base: SIMD3(Float(i), 0, 0), scale: 1.2, phase: Float(i), broad: i % 2 == 0)
+        }
+        for mesh in [grove.trunks, grove.leaves, grove.tips] {
+            precondition(mesh.points.count == mesh.normals.count && !mesh.triangles.isEmpty)
+            precondition(mesh.triangles.allSatisfy { Int($0) < mesh.points.count })
+        }
+        print("PASS: batched tree geometry with 45 trees")
+        for fps in [30, 60, 90, 120] {
+            var motion = RaceMotion()
+            var last: Float = 0.99
+            var total: Float = 0
+            for frame in 0...fps * 120 {
+                let tick = frame * 20 / fps
+                let target = RaceMotion.wrapped(0.99 + Float(tick) * 0.005)
+                let x = motion.sample(target: target, time: Double(tick) / 20,
+                                      dt: 1 / Float(fps), paused: false)
+                let distance = RaceMotion.delta(last, x)
+                precondition(distance >= -0.00001 && distance < 0.01)
+                total += distance
+                last = x
+            }
+            precondition(abs(total - 12) < 0.02)
+            let held = motion.sample(target: 0.99, time: 120, dt: 0.05, paused: true)
+            precondition(held == last)
+            precondition(motion.sample(target: 0, time: 0, dt: 0.05, paused: false) == 0)
+        }
+        print("PASS: 36,004 synthetic frames, wraparound, pause and rewind at 30/60/90/120 Hz")
+        let rig = FloodlightRig()
+        rig.anchors = (0..<12).map { SIMD3<Float>(Float($0) * 32, 10, 0) }
+        rig.lights = (0..<3).map { _ in PointLight() }
+        for _ in 0..<10 {
+            rig.setNight(true)
+            for point in rig.anchors {
+                rig.update(near: point)
+                precondition(rig.lights.first?.position == point)
+                precondition(rig.lights.allSatisfy { $0.isEnabled })
+            }
+            rig.setNight(false)
+            precondition(rig.lights.allSatisfy { !$0.isEnabled })
+        }
+        print("PASS: three sky presets, dome topology and seam, nearest floodlight switching")
+
+        var gridMotion = RaceMotion()
+        var position = gridMotion.sample(target: 0.99, time: 0, dt: 0.05, paused: false, rawProgress: 0.99)
+        for tick in 1...6000 {
+            let raw = RaceMotion.wrapped(0.99 + Float(tick) * 0.001)
+            let corrected = RaceMotion.wrapped(raw - (tick % 100 < 50 ? 0.007 : 0))
+            let next = gridMotion.sample(target: corrected, time: Double(tick) / 20, dt: 0.05,
+                                         paused: false, rawProgress: raw)
+            let advance = RaceMotion.delta(position, next)
+            precondition(advance >= -0.00001 && advance < 0.0018)
+            position = next
+        }
+        print("PASS: 6,000 grid corrections without reversing or lunging")
+
+        for circuit in CircuitData.all {
+            let totalLaps = circuit.totalLaps
+            let player = RaceStrategy.defaultStrategy(pitStops: 2, totalLaps: totalLaps)
+            let circuitSpline = TrackSpline.build(for: circuit)
+            let timeline = TryOnRaceEngine.simulate(circuit: circuit, userStrategy: player, botStrategy: circuit.defaultBotStrategy)
+            precondition(timeline.userLapTimes.count == totalLaps)
+            precondition(timeline.botLapTimes.count == totalLaps)
+            let upper = max(timeline.userCumulative.last!, timeline.botCumulative.last!)
+            let finish = TryOnRaceEngine.state(at: upper, timeline: timeline, spline: circuitSpline,
+                                                  rewardedStops: [], acknowledgedPitLaps: [],
+                                                  isPaused: false, speedMultiplier: 1)
+            precondition(finish.isFinished && finish.hasUserFinished && finish.userCurrentLap == totalLaps)
+            let snap = RaceEngineerCalculator.snapshot(raceClockSeconds: upper, raceState: finish,
+                                                           timeline: timeline, circuit: circuit, strategy: player,
+                                                           spline: circuitSpline, rewardedStops: [])
+            precondition(snap.bestLapTime == timeline.userLapTimes.min())
+            precondition(snap.alternatives.isEmpty)
+            precondition(snap.fuelMarginLaps.isFinite)
+            let roster = GridRivalDriver.defaultRoster(playerCount: 4, circuit: circuit)
+            let gridTimeline = GridRivalsEngine.simulate(circuit: circuit, drivers: roster)
+            let resolver = TestGrid()
+            for elapsed in [0.0, 0.1, 2.0, 3.49, 3.5, 4, 30, 90, 320] {
+                let sample = GridRivalsEngine.state(at: elapsed, timeline: gridTimeline, spline: circuitSpline,
+                                                    isPaused: false, speedMultiplier: 1)
+                resolver.resolveGridPositions(sample, trackLength: 900)
+                precondition(resolver.visualProgressByID.count == sample.cars.count)
+                precondition(resolver.visualProgressByID.values.allSatisfy { $0 >= 0 && $0 <= 1 })
+            }
+            let gridFinish = GridRivalsEngine.state(at: gridTimeline.finishClock, timeline: gridTimeline,
+                                                       spline: circuitSpline, isPaused: false, speedMultiplier: 4)
+            precondition(gridFinish.isFinished && gridFinish.cars.count == 4)
+            precondition(zip(gridFinish.cars, gridFinish.cars.dropFirst()).allSatisfy { pair in
+                pair.0.totalTime <= pair.1.totalTime
+            })
+        }
+        print("PASS: every circuit simulates both race types through results")
+
+        let circuit = CircuitData.all.first { $0.id == "australia" }!
+        let spline = TrackSpline.build(for: circuit)
+        let count = circuit.totalLaps
+        let oneStop = RaceStrategy.defaultStrategy(pitStops: 1, totalLaps: count)
+        precondition(oneStop.boxingThisLap(count, onto: .soft, totalLaps: count) == nil)
+        precondition(oneStop.boxingThisLap(3, onto: .hard, totalLaps: count)?.pitLaps == [3])
+        let adjacentStops = RaceStrategy(pitStopCount: 2, pitLaps: [4, 6], stintCompounds: [.soft, .medium, .hard])
+        precondition(adjacentStops.applying(.shiftNextPit(toLap: 6), currentLap: 2, totalLaps: count) == nil)
+        precondition(adjacentStops.applying(.shiftNextPit(toLap: 5), currentLap: 2, totalLaps: count)?.pitLaps == [5, 6])
+        precondition(adjacentStops.applying(.shiftNextPit(toLap: 4), currentLap: 4, totalLaps: count) == nil)
+        precondition(adjacentStops.applying(.swapNextCompound(to: .soft), currentLap: 2, totalLaps: count)?.stintCompounds == [.soft, .soft, .hard])
+
+        let userTimes = Array(repeating: 82.0, count: count)
+        let botTimes = Array(repeating: 80.0, count: count)
+        func cumulative(_ laps: [Double]) -> [Double] {
+            laps.reduce(into: [0.0]) { result, lap in result.append(result.last! + lap) }
+        }
+        let offsetTimeline = SimulatedTimeline(circuit: circuit, userStrategy: oneStop, botStrategy: oneStop,
+                                               userLapTimes: userTimes, botLapTimes: botTimes,
+                                               userCumulative: cumulative(userTimes), botCumulative: cumulative(botTimes))
+        let trailing = TryOnRaceEngine.state(at: 81, timeline: offsetTimeline, spline: spline,
+                                                rewardedStops: [], acknowledgedPitLaps: [],
+                                                isPaused: false, speedMultiplier: 2)
+        precondition(trailing.currentLap == 2 && trailing.userCurrentLap == 1 && trailing.userPosition == 2)
+        let snap = RaceEngineerCalculator.snapshot(raceClockSeconds: 81, raceState: trailing, timeline: offsetTimeline,
+                                                       circuit: circuit, strategy: oneStop, spline: spline,
+                                                       rewardedStops: [])
+        precondition(snap.currentLap == 1 && snap.currentLapTime == 81 && snap.lastLapTime == nil)
+        let botCrossed = TryOnRaceEngine.state(at: Double(count) * 80 + 1, timeline: offsetTimeline, spline: spline,
+                                                 rewardedStops: [], acknowledgedPitLaps: [],
+                                                 isPaused: false, speedMultiplier: 2)
+        precondition(!botCrossed.isFinished && !botCrossed.hasUserFinished && botCrossed.userPosition == 2)
+        let replanned = TryOnRaceEngine.replannedLapTimes(circuit: circuit, strategy: oneStop,
+                                                            seed: TryOnRaceEngine.userSeed(for: circuit), paceMode: .push,
+                                                            currentLap: 3, existingLaps: userTimes)
+        precondition(Array(replanned.prefix(2)) == [82, 82] && replanned[2] != 82)
+        print("PASS: player/leader lap, stop ordering, current-lap timing, and partial finish")
+
+        let reviewStore = TryOnStore(circuitSelection: SharedCircuitSelection(initialCircuit: circuit))
+        reviewStore.updateCompound(at: 2, to: .medium)
+        reviewStore.startRace()
+        reviewStore.advanceForAudit(toLap: 1)
+        let reviewed = reviewStore.engineerSnapshot.alternatives.first { $0.id == "compound" }!
+        reviewStore.advanceForAudit(toLap: 2)
+        let stillCurrent = reviewStore.engineerSnapshot.alternatives.first { $0.id == "compound" }!
+        precondition(stillCurrent.matchesReviewedPlan(reviewed))
+        reviewStore.advanceForAudit(toLap: reviewed.targetLap + 1)
+        let later = reviewStore.engineerSnapshot.alternatives.first { $0.id == "compound" }!
+        precondition(later.action == reviewed.action && later.targetLap != reviewed.targetLap)
+        precondition(!reviewStore.applyAlternativeStrategy(reviewed))
+        precondition(reviewStore.applyAlternativeStrategy(later))
+        print("PASS: a reviewed strategy survives rounding drift without applying to a different stop")
+
+        var roster = GridRivalDriver.defaultRoster(playerCount: 4, circuit: circuit)
+        roster[0].didJumpStart = true
+        roster[0].startingGridPosition = 4
+        let penalty = GridRivalsEngine.launchPenalty(for: roster[0], among: roster)
+        let gridLapTimes = TryOnRaceEngine.replannedLapTimes(circuit: circuit, strategy: roster[0].strategy,
+            seed: GridRivalsEngine.seed(circuit: circuit, driver: roster[0]), paceMode: .balanced, currentLap: 1,
+            existingLaps: [], launchPenaltySeconds: penalty)
+        let gridTimeline = GridRivalsEngine.simulate(circuit: circuit, drivers: roster)
+        precondition(gridLapTimes == gridTimeline.lapTimesByDriver[roster[0].id])
+        precondition(abs(penalty - 2.65) < 1e-8)
+        let firstFinish = gridTimeline.cumulativeByDriver.values.map { $0.last! }.min()!
+        let firstGridFinish = GridRivalsEngine.state(at: firstFinish, timeline: gridTimeline, spline: spline,
+                                                        isPaused: false, speedMultiplier: 1)
+        precondition(firstGridFinish.cars[0].raceDistance == Double(count))
+        precondition(firstGridFinish.cars[0].totalTime == firstFinish)
+        print("PASS: grid penalty is retained in a first-lap replan and live classification")
+
+        let solo = TryOnStore(circuitSelection: SharedCircuitSelection(initialCircuit: circuit))
+        solo.startRace()
+        solo.setSpeed(4)
+        solo.setSpeed(3)
+        precondition(solo.raceState.speedMultiplier == 4)
+        solo.runAcrossFinishForAudit()
+        let grid = GridRivalsStore(circuitSelection: SharedCircuitSelection(initialCircuit: circuit))
+        grid.launchMultiplayerRace()
+        grid.runAcrossFinishForAudit()
+        try? await Task.sleep(for: .milliseconds(1250))
+        precondition(solo.step == .raceDebrief && solo.raceResult != nil)
+        precondition(grid.step == .finalClassification && grid.classification != nil)
+        print("PASS: both actual store tasks naturally transition to results")
+
+        solo.startRace()
+        solo.runAcrossFinishForAudit()
+        try? await Task.sleep(for: .milliseconds(200))
+        precondition(solo.simPhase == .finished && solo.step == .raceSimulation)
+        solo.exitSimulationToSetup()
+        try? await Task.sleep(for: .milliseconds(1000))
+        precondition(solo.step == .strategySetup && solo.raceResult == nil)
+        print("PASS: exiting during finish delay preserves strategy setup")
+
+        solo.startRace()
+        solo.beginSimulation()
+        solo.beginSimulation()
+        precondition(solo.simPhase == .countdown(lit: 1))
+        solo.suspendSimulation()
+        try? await Task.sleep(for: .milliseconds(800))
+        precondition(solo.simPhase == .ready && solo.raceState.elapsedTime == 0)
+        print("PASS: interrupted countdown returns to ready after duplicate taps")
+
+        grid.launchMultiplayerRace(waitForScene: true)
+        try? await Task.sleep(for: .milliseconds(150))
+        precondition(grid.raceState.elapsedTime == 0)
+        grid.sceneDidLoad()
+        grid.sceneDidLoad()
+        try? await Task.sleep(for: .milliseconds(150))
+        let running = grid.raceState.elapsedTime
+        precondition(running > 0 && running < 0.35)
+        grid.togglePause()
+        try? await Task.sleep(for: .milliseconds(150))
+        precondition(grid.raceState.elapsedTime == running)
+        grid.togglePause()
+        try? await Task.sleep(for: .milliseconds(150))
+        precondition(grid.raceState.elapsedTime > running)
+        grid.togglePause()
+        for rate in RacePlayback.rates {
+            grid.setSpeed(rate)
+            let start = ProcessInfo.processInfo.systemUptime
+            let initial = grid.raceState.elapsedTime
+            grid.togglePause()
+            try? await Task.sleep(for: .milliseconds(350))
+            grid.togglePause()
+            let measured = (grid.raceState.elapsedTime - initial) / rate
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            precondition(measured > 0 && measured <= elapsed + 0.01 && measured >= elapsed - 0.15)
+        }
+        grid.restartSimulation()
+        precondition(grid.raceState.speedMultiplier == 1 && grid.raceState.elapsedTime == 0)
+        print("PASS: Grid Rivals real-time clock at 1x, 2x, 4x and restart")
+        grid.resetToRoomSetup()
+        print("PASS: Grid waits for scene, ignores repeated readiness and resumes after pause")
+
+        let multi = TryOnRaceEngine.simulate(circuit: circuit, userStrategy: solo.strategy,
+                                             botStrategy: circuit.defaultBotStrategy)
+        let second = solo.strategy.pitLaps[1]
+        solo.advanceForAudit(toLap: second)
+        solo.triggerPitNow()
+        solo.triggerPitNow()
+        solo.skipToFinish()
+        var expected = multi.userLapTimes
+        expected[second - 1] -= 0.45
+        precondition(solo.raceResult?.userLapTimes == expected)
+        precondition(solo.raceResult?.userTotalTime == expected.reduce(0, +))
+        let adjacent = TryOnRaceEngine.progress(at: 100, cumulative: [0,100,200,300], pitLaps: [1,2],
+                                                circuit: circuit, spline: spline)
+        precondition(adjacent.isInPit && adjacent.pitBlend == 1)
+        print("PASS: second-stop credit applies only to second stop, adjacent stops preserve pit lane")
+
+        solo.setPitStopCount(3)
+        solo.startRace()
+        solo.runAcrossFinishForAudit()
+        solo.togglePause()
+        precondition(!solo.raceState.hasUserFinished && solo.raceState.isPaused)
+        solo.setPaceMode(.push)
+        precondition(solo.step == .raceDebrief && solo.raceResult != nil)
+        print("PASS: a paused final-lap pace update can complete the race")
+    }
+}

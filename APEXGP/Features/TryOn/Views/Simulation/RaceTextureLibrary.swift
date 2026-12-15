@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  RaceTextureLibrary.swift
 //  f1
@@ -12,14 +13,60 @@ import UIKit
 
 enum RaceEnvironmentStyle: String, Equatable {
     case day
+    case rain
     case dusk
     case night
+
+    var skyName: String {
+        switch self {
+        case .day: "RaceDay"
+        case .rain: "RaceRain"
+        case .dusk: "RaceDusk"
+        case .night: "RaceNight"
+        }
+    }
+
+    // The centre longitude of the bundled panoramas points along world -Z.
+    var solarElevation: Float? {
+        switch self {
+        case .day: 47.87
+        case .rain: nil
+        case .dusk: 8.6
+        case .night: nil
+        }
+    }
+
+    var solarDirection: SIMD3<Float>? {
+        guard let elevation = solarElevation else { return nil }
+        let radians = elevation * .pi / 180
+        return SIMD3(0, sin(radians), -cos(radians))
+    }
+
+    var fillIntensity: Float {
+        switch self {
+        case .day: 480
+        case .rain: 520
+        case .dusk: 420
+        case .night: 760
+        }
+    }
+
+    var rimIntensity: Float {
+        switch self {
+        case .day: 420
+        case .rain: 340
+        case .dusk: 380
+        case .night: 820
+        }
+    }
 
     init(weather: String) {
         let lower = weather.lowercased()
         if lower.contains("night") {
             self = .night
-        } else if lower.contains("twilight") {
+        } else if lower.contains("rain") || lower.contains("wet") || lower.contains("storm") {
+            self = .rain
+        } else if lower.contains("twilight") || lower.contains("dusk") || lower.contains("sunset") {
             self = .dusk
         } else {
             self = .day
@@ -31,6 +78,7 @@ enum RaceEnvironmentStyle: String, Equatable {
 enum RaceTextureLibrary {
     private static var cache: [String: TextureResource] = [:]
     private static var skyImageCache: [RaceEnvironmentStyle: CGImage] = [:]
+    private static var missingResources: Set<String> = []
 
     private static let repeatSampler: MaterialParameters.Texture.Sampler = {
         let desc = MTLSamplerDescriptor()
@@ -60,16 +108,25 @@ enum RaceTextureLibrary {
         repeatUV: Bool = true,
         roughness: Float = 0.7,
         metallic: Float = 0.0,
-        doubleSided: Bool = false
+        doubleSided: Bool = false,
+        normalTexture: TextureResource? = nil,
+        roughnessTexture: TextureResource? = nil
     ) -> PhysicallyBasedMaterial {
         var mat = PhysicallyBasedMaterial()
+        let sampler = repeatUV ? repeatSampler : clampSampler
         if let texture {
-            let texParam = MaterialParameters.Texture(texture, sampler: repeatUV ? repeatSampler : clampSampler)
+            let texParam = MaterialParameters.Texture(texture, sampler: sampler)
             mat.baseColor = .init(tint: color, texture: texParam)
         } else {
             mat.baseColor = .init(tint: color)
         }
         mat.roughness = .init(floatLiteral: roughness)
+        if let roughnessTexture {
+            mat.roughness = .init(texture: .init(roughnessTexture, sampler: sampler))
+        }
+        if let normalTexture {
+            mat.normal = .init(texture: .init(normalTexture, sampler: sampler))
+        }
         mat.metallic = .init(floatLiteral: metallic)
         if doubleSided {
             mat.faceCulling = .none
@@ -81,16 +138,161 @@ enum RaceTextureLibrary {
         var mat = PhysicallyBasedMaterial()
         mat.baseColor = .init(tint: color)
         mat.metallic = .init(floatLiteral: 0.35)
-        mat.roughness = .init(floatLiteral: 0.22)
+        mat.roughness = .init(floatLiteral: 0.25)
         mat.clearcoat = .init(scale: 1.0)
-        mat.clearcoatRoughness = .init(floatLiteral: 0.05)
+        mat.clearcoatRoughness = .init(floatLiteral: 0.11)
         return mat
+    }
+
+    static func roadMaterial(
+        tint: UIColor = UIColor(red: 0.76, green: 0.88, blue: 1, alpha: 1),
+        wet: Bool = false
+    ) -> PhysicallyBasedMaterial {
+        if wet {
+            var mat = pbr(
+                color: UIColor(red: 0.42, green: 0.44, blue: 0.48, alpha: 1),
+                texture: asphalt(),
+                roughness: 0.16,
+                metallic: 0.08,
+                doubleSided: true,
+                normalTexture: bundledTexture("AsphaltNormal", ext: "png", semantic: .normal)
+            )
+            mat.clearcoat = .init(floatLiteral: 0.85)
+            mat.clearcoatRoughness = .init(floatLiteral: 0.10)
+            return mat
+        }
+        return pbr(
+            color: tint,
+            texture: asphalt(),
+            roughness: 0.86,
+            doubleSided: true,
+            normalTexture: bundledTexture("AsphaltNormal", ext: "png", semantic: .normal),
+            roughnessTexture: bundledTexture("AsphaltRoughness", ext: "png", semantic: .scalar)
+        )
+    }
+
+    static func contactShadow() -> TextureResource? {
+        cached(key: "car_contact", size: CGSize(width: 128, height: 128), semantic: .scalar) { context, rect in
+            context.setFillColor(UIColor.black.cgColor)
+            context.fill(rect)
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let stops = [UIColor(white: 0.63, alpha: 1).cgColor,
+                         UIColor(white: 0.26, alpha: 1).cgColor,
+                         UIColor.black.cgColor]
+            guard let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: stops as CFArray, locations: [0, 0.55, 1]
+            ) else { return }
+            context.drawRadialGradient(
+                gradient, startCenter: center, startRadius: 0, endCenter: center,
+                endRadius: rect.width * 0.5, options: []
+            )
+        }
+    }
+
+    // One projected contact shadow with a broad penumbra and darker axle areas.
+    // Keep the lamp halo mask separate so lighting glows are unaffected.
+    static func vehicleShadow() -> TextureResource? {
+        cached(key: "vehicle_contact", size: CGSize(width: 128, height: 128), semantic: .scalar) { context, rect in
+            context.setFillColor(UIColor.black.cgColor)
+            context.fill(rect)
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            func radial(_ center: CGPoint, radius: CGFloat, stops: [CGFloat]) {
+                let colors = stops.map { UIColor(white: 1, alpha: $0).cgColor }
+                guard let gradient = CGGradient(
+                    colorsSpace: colorSpace, colors: colors as CFArray, locations: [0, 0.42, 1]
+                ) else { return }
+                context.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                           endCenter: center, endRadius: radius, options: [])
+            }
+            radial(CGPoint(x: 64, y: 64), radius: 63, stops: [0.55, 0.36, 0])
+            for y in [CGFloat(23), 105] {
+                for x in [CGFloat(19), 109] {
+                    radial(CGPoint(x: x, y: y), radius: 17, stops: [0.53, 0.27, 0])
+                }
+            }
+        }
+    }
+
+    static func solarHaloMaterial(style: RaceEnvironmentStyle) -> UnlitMaterial? {
+        guard style.solarElevation != nil else { return nil }
+        let mask = cached(key: "solar_glare", size: CGSize(width: 128, height: 128), semantic: .scalar) { ctx, rect in
+            let colors = [CGFloat(0.48), 0.29, 0.09, 0.019, 0].map {
+                UIColor(white: $0, alpha: 1).cgColor
+            }
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                             colors: colors as CFArray,
+                                             locations: [0, 0.16, 0.40, 0.68, 1]) else { return }
+            ctx.setFillColor(UIColor.black.cgColor)
+            ctx.fill(rect)
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            ctx.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                   endCenter: center, endRadius: rect.width * 0.5, options: [])
+        }
+        guard let mask else { return nil }
+        let tint = style == .dusk ? UIColor(red: 1, green: 0.76, blue: 0.48, alpha: 1)
+                                  : UIColor(red: 1, green: 0.96, blue: 0.87, alpha: 0.66)
+        var material = UnlitMaterial(color: tint)
+        material.blending = .transparent(opacity: .init(texture: opacityMap(mask, repeatUV: false)))
+        material.faceCulling = .none
+        material.readsDepth = true
+        material.writesDepth = false
+        return material
+    }
+
+    static func racingRubber() -> TextureResource? {
+        cached(key: "racing_rubber", size: CGSize(width: 128, height: 256), semantic: .scalar) { context, rect in
+            context.setFillColor(UIColor.black.cgColor)
+            context.fill(rect)
+            var random = SeededGenerator(seed: 1287)
+            for center in [rect.width * 0.23, rect.width * 0.77] {
+                for _ in 0..<180 {
+                    let x = center + CGFloat.random(in: -16...16, using: &random)
+                    let y = CGFloat.random(in: 0..<rect.height, using: &random)
+                    let width = CGFloat.random(in: 0.6...3.5, using: &random)
+                    let length = CGFloat.random(in: 8...110, using: &random)
+                    let fade = 1 - abs(x - center) / 16
+                    context.setFillColor(UIColor(white: 1, alpha: fade * 0.11).cgColor)
+                    let start = CGRect(x: x, y: y, width: width, height: length)
+                    context.fill(start)
+                    // Wrap strokes so longitudinal texture repeats do not introduce a seam.
+                    context.fill(start.offsetBy(dx: 0, dy: -rect.height))
+                }
+            }
+        }
+    }
+
+    static func fenceMask() -> TextureResource? {
+        cached(key: "catch_fence", size: CGSize(width: 128, height: 128), semantic: .scalar) { context, rect in
+            context.setFillColor(UIColor.black.cgColor)
+            context.fill(rect)
+            context.setStrokeColor(UIColor.white.cgColor)
+            context.setLineWidth(1.5)
+            for step in -8...8 {
+                let x = CGFloat(step) * rect.width / 8
+                context.move(to: CGPoint(x: x, y: 0))
+                context.addLine(to: CGPoint(x: x + rect.width, y: rect.height))
+                context.move(to: CGPoint(x: x + rect.width, y: 0))
+                context.addLine(to: CGPoint(x: x, y: rect.height))
+            }
+            context.strokePath()
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: rect.height))
+            context.fill(CGRect(x: 0, y: 1, width: rect.width, height: 3))
+            context.fill(CGRect(x: 0, y: rect.height - 4, width: rect.width, height: 3))
+        }
+    }
+
+    static func opacityMap(_ texture: TextureResource, repeatUV: Bool = true) -> MaterialParameters.Texture {
+        .init(texture, sampler: repeatUV ? repeatSampler : clampSampler)
     }
 
     // MARK: - Procedural Textures
 
     static func asphalt() -> TextureResource? {
-        cached(key: "asphalt_v1", size: CGSize(width: 256, height: 256)) { ctx, rect in
+        if let authored = bundledTexture("AsphaltColor", ext: "jpg", semantic: .color) {
+            return authored
+        }
+        return cached(key: "asphalt_v1", size: CGSize(width: 256, height: 256)) { ctx, rect in
             ctx.setFillColor(UIColor(red: 0.145, green: 0.150, blue: 0.175, alpha: 1.0).cgColor)
             ctx.fill(rect)
 
@@ -104,18 +306,14 @@ enum RaceTextureLibrary {
                 ctx.setFillColor(UIColor(white: lum, alpha: 0.65).cgColor)
                 ctx.fill(CGRect(x: x, y: y, width: sz, height: sz))
             }
-            // Subtle darker rubber streaks along V
-            for _ in 0..<18 {
-                let x = CGFloat.random(in: 18..<(rect.width - 18), using: &rng)
-                let w = CGFloat.random(in: 6...16, using: &rng)
-                ctx.setFillColor(UIColor(red: 0.06, green: 0.065, blue: 0.08, alpha: 0.28).cgColor)
-                ctx.fill(CGRect(x: x, y: 0, width: w, height: rect.height))
-            }
         }
     }
 
     static func grass() -> TextureResource? {
-        cached(key: "grass_v1", size: CGSize(width: 256, height: 256)) { ctx, rect in
+        if let authored = bundledTexture("GrassColor", ext: "jpg", semantic: .color) {
+            return authored
+        }
+        return cached(key: "grass_v1", size: CGSize(width: 256, height: 256)) { ctx, rect in
             let stripeW: CGFloat = 32
             for i in 0..<8 {
                 let isLight = i % 2 == 0
@@ -275,6 +473,49 @@ enum RaceTextureLibrary {
         }
     }
 
+    // A 4K RGBA8 mip chain is ~43 MiB. Retain only the most recently requested
+    // dome texture. The live material holds its previous photo during a switch.
+    private static var photo: (style: RaceEnvironmentStyle, texture: TextureResource)?
+    private static var requestedPhoto: RaceEnvironmentStyle?
+    private static var pendingPhotos: [RaceEnvironmentStyle: Task<TextureResource?, Never>] = [:]
+
+    static func prepareSky(_ style: RaceEnvironmentStyle) async {
+        requestedPhoto = style
+        if photo?.style == style { return }
+        let name = style.skyName + "Sky"
+        let job: Task<TextureResource?, Never>
+        if let pending = pendingPhotos[style] {
+            job = pending
+        } else {
+            job = Task { @MainActor in
+                defer { pendingPhotos[style] = nil }
+                guard let url = raceAssetURL(name, fileExtension: "jpg") else { return nil }
+                return try? await TextureResource(
+                    contentsOf: url, withName: name,
+                    options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll)
+                )
+            }
+            pendingPhotos[style] = job
+        }
+        let texture = await job.value
+        guard requestedPhoto == style else { return }
+        if let texture { photo = (style, texture) }
+        #if DEBUG
+        print(texture == nil ? "TryOn: generated sky fallback for \(name)" : "TryOn: loaded \(name).jpg")
+        #endif
+    }
+
+    // A shared soft opacity mask gives small lights a halo without a bloom pass.
+    static func glow(color: UIColor, width: Float, height: Float) -> ModelEntity? {
+        guard let mask = contactShadow() else { return nil }
+        var material = UnlitMaterial(color: color)
+        material.blending = .transparent(opacity: .init(texture: opacityMap(mask, repeatUV: false)))
+        material.faceCulling = .none
+        let plane = ModelEntity(mesh: .generatePlane(width: width, height: height), materials: [material])
+        plane.components.set(DynamicLightShadowComponent(castsShadow: false))
+        return plane
+    }
+
     static func skyCGImage(style: RaceEnvironmentStyle) -> CGImage? {
         if let existing = skyImageCache[style] {
             return existing
@@ -298,13 +539,21 @@ enum RaceTextureLibrary {
                     UIColor(red: 0.08, green: 0.14, blue: 0.09, alpha: 1.0).cgColor,
                     UIColor(red: 0.05, green: 0.08, blue: 0.06, alpha: 1.0).cgColor
                 ]
+            case .rain:
+                colors = [
+                    UIColor(red: 0.28, green: 0.33, blue: 0.38, alpha: 1.0).cgColor,
+                    UIColor(red: 0.41, green: 0.45, blue: 0.50, alpha: 1.0).cgColor,
+                    UIColor(red: 0.54, green: 0.58, blue: 0.62, alpha: 1.0).cgColor,
+                    UIColor(red: 0.15, green: 0.17, blue: 0.19, alpha: 1.0).cgColor,
+                    UIColor(red: 0.08, green: 0.09, blue: 0.10, alpha: 1.0).cgColor
+                ]
             case .dusk:
                 colors = [
-                    UIColor(red: 0.09, green: 0.10, blue: 0.24, alpha: 1.0).cgColor,
-                    UIColor(red: 0.38, green: 0.20, blue: 0.34, alpha: 1.0).cgColor,
-                    UIColor(red: 0.86, green: 0.44, blue: 0.24, alpha: 1.0).cgColor,
-                    UIColor(red: 0.08, green: 0.07, blue: 0.10, alpha: 1.0).cgColor,
-                    UIColor(red: 0.04, green: 0.04, blue: 0.06, alpha: 1.0).cgColor
+                    UIColor(red: 0.19, green: 0.25, blue: 0.37, alpha: 1.0).cgColor,
+                    UIColor(red: 0.49, green: 0.46, blue: 0.43, alpha: 1.0).cgColor,
+                    UIColor(red: 0.82, green: 0.70, blue: 0.54, alpha: 1.0).cgColor,
+                    UIColor(red: 0.13, green: 0.11, blue: 0.09, alpha: 1.0).cgColor,
+                    UIColor(red: 0.05, green: 0.055, blue: 0.065, alpha: 1.0).cgColor
                 ]
             case .night:
                 colors = [
@@ -326,7 +575,7 @@ enum RaceTextureLibrary {
             }
 
             if style == .day {
-                let sunCenter = CGPoint(x: size.width * 0.72, y: size.height * 0.26)
+                let sunCenter = CGPoint(x: size.width * 0.5, y: size.height * (1 - CGFloat(style.solarElevation ?? 47.87) / 90) * 0.5)
                 let sunColors = [
                     UIColor(red: 1.0, green: 0.97, blue: 0.88, alpha: 0.95).cgColor,
                     UIColor(red: 1.0, green: 0.92, blue: 0.72, alpha: 0.35).cgColor,
@@ -336,13 +585,24 @@ enum RaceTextureLibrary {
                     ctx.drawRadialGradient(sunGrad, startCenter: sunCenter, startRadius: 4, endCenter: sunCenter, endRadius: 120, options: [])
                 }
             } else if style == .dusk {
-                let sunCenter = CGPoint(x: size.width * 0.68, y: size.height * 0.45)
+                let sunCenter = CGPoint(x: size.width * 0.5, y: size.height * 0.452)
                 let glowColors = [
                     UIColor(red: 1.0, green: 0.65, blue: 0.28, alpha: 0.85).cgColor,
                     UIColor(red: 0.95, green: 0.35, blue: 0.20, alpha: 0.0).cgColor
                 ] as CFArray
                 if let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors, locations: [0.0, 1.0]) {
                     ctx.drawRadialGradient(glow, startCenter: sunCenter, startRadius: 6, endCenter: sunCenter, endRadius: 150, options: [])
+                }
+            } else if style == .rain {
+                var rng = SeededGenerator(seed: 707)
+                for _ in 0..<24 {
+                    let x = CGFloat.random(in: -80..<size.width, using: &rng)
+                    let y = CGFloat.random(in: 0..<(size.height * 0.40), using: &rng)
+                    let w = CGFloat.random(in: 140...320, using: &rng)
+                    let h = CGFloat.random(in: 24...58, using: &rng)
+                    let alpha = CGFloat.random(in: 0.08...0.18, using: &rng)
+                    ctx.setFillColor(UIColor(red: 0.22, green: 0.26, blue: 0.31, alpha: alpha).cgColor)
+                    ctx.fillEllipse(in: CGRect(x: x, y: y, width: w, height: h))
                 }
             } else {
                 var rng = SeededGenerator(seed: 505)
@@ -360,7 +620,10 @@ enum RaceTextureLibrary {
         return cg
     }
 
+    // Measured from the HDR sun centroid after centering its longitude.
+
     static func sky(style: RaceEnvironmentStyle) -> TextureResource? {
+        if let photo, photo.style == style { return photo.texture }
         let key = "sky_\(style.rawValue)"
         if let existing = cache[key] { return existing }
         guard let cg = skyCGImage(style: style) else { return nil }
@@ -377,6 +640,8 @@ enum RaceTextureLibrary {
     private static func cached(
         key: String,
         size: CGSize,
+        opaque: Bool = true,
+        semantic: TextureResource.Semantic = .color,
         draw: (CGContext, CGRect) -> Void
     ) -> TextureResource? {
         if let existing = cache[key] {
@@ -384,7 +649,7 @@ enum RaceTextureLibrary {
         }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        format.opaque = true
+        format.opaque = opaque
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let img = renderer.image { rctx in
             draw(rctx.cgContext, CGRect(origin: .zero, size: size))
@@ -392,12 +657,32 @@ enum RaceTextureLibrary {
         guard let cg = img.cgImage else { return nil }
         let tex = try? TextureResource.generate(
             from: cg,
-            options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll)
+            options: .init(semantic: semantic, mipmapsMode: .allocateAndGenerateAll)
         )
         if let tex {
             cache[key] = tex
         }
         return tex
+    }
+
+    private static func bundledTexture(
+        _ name: String, ext: String, semantic: TextureResource.Semantic
+    ) -> TextureResource? {
+        if let existing = cache[name] { return existing }
+        guard !missingResources.contains(name) else { return nil }
+        let url = Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "TryOnRace")
+            ?? Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "TryOnRace/Textures")
+            ?? Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Textures")
+            ?? Bundle.main.url(forResource: name, withExtension: ext)
+        guard let url, let image = UIImage(contentsOfFile: url.path)?.cgImage,
+              let texture = try? TextureResource.generate(
+                from: image, options: .init(semantic: semantic, mipmapsMode: .allocateAndGenerateAll)
+              ) else {
+            missingResources.insert(name)
+            return nil
+        }
+        cache[name] = texture
+        return texture
     }
 }
 

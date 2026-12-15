@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import SwiftUI
 
 /// Shared app background (one place, used by every tab).

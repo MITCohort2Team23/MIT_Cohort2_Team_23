@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import Foundation
 
 struct PodiumFinisher: Identifiable, Equatable {

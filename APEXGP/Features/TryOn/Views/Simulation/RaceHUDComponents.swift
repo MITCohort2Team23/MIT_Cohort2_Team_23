@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  RaceHUDComponents.swift
 //  f1
@@ -503,6 +504,568 @@ struct SimErrorOverlay: View {
             .padding(24)
             .frame(maxWidth: 320)
             .hudPanel(cornerRadius: 22, stroke: F1.racingRed.opacity(0.45))
+        }
+    }
+}
+
+// MARK: - Shared Race and Engineer Chrome
+
+enum RaceChrome {
+    static let shell = Color(hex: "101218")
+    static let surface = Color(hex: "191D25")
+    static let divider = Color(hex: "343A46")
+    static let muted = Color(hex: "B0BAC8")
+    static let amber = Color(hex: "FFD47E")
+    static let mint = Color(hex: "77E6BF")
+    static let red = Color(hex: "FF504F")
+}
+
+struct RaceControlLabel: View {
+    let title: String
+    var symbol: String? = nil
+    var trailingSymbol: String? = nil
+    var showsChevron = false
+    var showsSurface = true
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol { Image(systemName: symbol) }
+            if !title.isEmpty { Text(title) }
+            if let trailingSymbol {
+                Image(systemName: trailingSymbol)
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(TryOnTypography.control(size: 13, relativeTo: .footnote))
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .frame(minWidth: 44, minHeight: 44)
+        .background(
+            showsSurface ? RaceChrome.surface.opacity(0.96) : .clear,
+            in: RoundedRectangle(cornerRadius: 9)
+        )
+        .contentShape(Rectangle())
+    }
+}
+
+struct RaceTimingReadout: View {
+    let lap: Int
+    let totalLaps: Int
+    let position: Int
+    let gap: Double
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("LAP \(lap) / \(totalLaps)")
+                .font(TryOnTypography.display(size: 23))
+            Text("P\(position)")
+                .font(TryOnTypography.display(size: 23))
+                .foregroundStyle(RaceChrome.amber)
+            if position > 1, gap.isFinite {
+                Text("+\(max(0, gap), specifier: "%.2f") s")
+                    .font(TryOnTypography.control(size: 13, relativeTo: .footnote))
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .foregroundStyle(.white)
+        .background(RaceChrome.shell.opacity(0.94), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Lap \(lap) of \(totalLaps), position \(position)")
+        .accessibilityValue(position > 1 && gap.isFinite ? String(format: "%.2f seconds behind the leader", max(0, gap)) : "")
+    }
+}
+
+struct RaceModeHeader: View {
+    let mode: SimulationViewMode
+    let timing: RaceTimingReadout
+    let onMode: (SimulationViewMode) -> Void
+    let onExit: () -> Void
+
+    private var modeSwitcher: some View {
+        SimulationModeSwitcher(selected: mode, compact: true, onSelect: onMode)
+    }
+
+    private var exit: some View {
+        Button(action: onExit) {
+            RaceControlLabel(title: "Exit", symbol: "chevron.left")
+        }
+        .buttonStyle(.plain)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            RaceHeaderLayout {
+                modeSwitcher
+                timing
+                exit
+            }
+            VStack(spacing: 5) {
+                HStack {
+                    modeSwitcher
+                    Spacer(minLength: 4)
+                    exit
+                }
+                timing
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+private struct RaceHeaderLayout: Layout {
+    nonisolated func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 3 else { return .zero }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let sideWidth = max(sizes[0].width, sizes[2].width)
+        let minimumWidth = 2 * sideWidth + sizes[1].width + 16
+        let offeredWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0
+        return CGSize(width: max(minimumWidth, offeredWidth),
+                      height: sizes.map(\.height).max() ?? 0)
+    }
+
+    nonisolated func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
+}
+
+struct RaceCameraMenu: View {
+    let selection: RaceCameraMode
+    let onSelect: (RaceCameraMode) -> Void
+    let onReset: () -> Void
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            RaceControlLabel(title: selection.rawValue, showsChevron: true)
+        }
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(RaceCameraMode.allCases) { mode in
+                    Button {
+                        onSelect(mode)
+                        isPresented = false
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: selection == mode ? "checkmark" : mode.icon)
+                                .frame(width: 18)
+                            Text(mode.rawValue)
+                            Spacer(minLength: 12)
+                        }
+                        .font(TryOnTypography.control(size: 15, relativeTo: .body))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(
+                            selection == mode ? Color.white.opacity(0.14) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if selection.isChaseStyle {
+                    Divider()
+                        .overlay(Color.white.opacity(0.18))
+                    Button {
+                        onReset()
+                        isPresented = false
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .frame(width: 18)
+                            Text("Reset Chase camera")
+                            Spacer(minLength: 12)
+                        }
+                        .font(TryOnTypography.control(size: 15, relativeTo: .body))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(8)
+            .frame(minWidth: 200)
+            .background(RaceChrome.surface)
+            .presentationCompactAdaptation(.popover)
+        }
+        .accessibilityLabel("Camera")
+        .accessibilityValue(selection.rawValue)
+        .accessibilityHint(selection.isChaseStyle ? "Drag the race view to orbit or pinch to zoom." : "")
+    }
+}
+
+/// A separate hit region behind the HUD and monitor controls. Only gesture
+/// baselines live in SwiftUI; camera angles stay in the scene controller.
+struct RaceCameraGestureSurface: View {
+    let controller: RaceSceneController
+
+    @GestureState private var tracking = false
+    @State private var lastDrag = CGSize.zero
+    @State private var lastMagnification: CGFloat = 1
+    @State private var pinched = false
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .simultaneously(with: MagnifyGesture(minimumScaleDelta: 0.035))
+                    .updating($tracking) { _, active, _ in active = true }
+                    .onChanged { value in
+                        if let pinch = value.second {
+                            pinched = true
+                            controller.zoomCamera(by: Float(pinch.magnification / lastMagnification))
+                            lastMagnification = pinch.magnification
+                        } else if let drag = value.first, !pinched {
+                            controller.orbitCamera(
+                                horizontal: Float(drag.translation.width - lastDrag.width),
+                                vertical: Float(drag.translation.height - lastDrag.height)
+                            )
+                            lastDrag = drag.translation
+                        }
+                    }
+                    .onEnded { _ in clearBaselines() }
+            )
+            .onChange(of: tracking) { _, active in
+                if !active { clearBaselines() }
+            }
+            .accessibilityHidden(true)
+    }
+
+    private func clearBaselines() {
+        lastDrag = .zero
+        lastMagnification = 1
+        pinched = false
+    }
+}
+
+/// Present a stable sheet instead of rebuilding a nested system menu as timing changes.
+/// Actions that present another sheet or confirmation run only after dismissal.
+struct RaceMoreControls: View {
+    let paused: Bool
+    let active: Bool
+    let finished: Bool
+    let togglePause: () -> Void
+    let lighting: RaceEnvironmentStyle
+    let setLighting: (RaceEnvironmentStyle) -> Void
+    let details: () -> Void
+    let restart: () -> Void
+    let finish: () -> Void
+    var pace: PaceMode? = nil
+    var setPace: ((PaceMode) -> Void)? = nil
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var open = false
+    @State private var resumeAfterMenu = false
+    @State private var pending: (() -> Void)?
+
+    private func choose(_ action: @escaping () -> Void) {
+        guard open else { return }
+        pending = action
+        open = false
+    }
+
+    private func dismissed() {
+        let action = pending
+        pending = nil
+        if resumeAfterMenu && paused && active && !finished && scenePhase == .active {
+            togglePause()
+        }
+        resumeAfterMenu = false
+        action?()
+    }
+
+    var body: some View {
+        Button {
+            guard !open else { return }
+            resumeAfterMenu = active && !paused && !finished
+            if resumeAfterMenu { togglePause() }
+            open = true
+        } label: {
+            RaceControlLabel(title: "More", trailingSymbol: "ellipsis")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(pace == nil ? "More race controls" : "More engineer controls")
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { resumeAfterMenu = false }
+        }
+        .sheet(isPresented: $open, onDismiss: dismissed) {
+            NavigationStack {
+                List {
+                    Button(pace == nil ? "Map and standings" : "Engineer radio",
+                           systemImage: pace == nil ? "map" : "waveform") { choose(details) }
+                    Picker("Lighting", selection: Binding(get: { lighting }, set: setLighting)) {
+                        ForEach(RaceEnvironmentStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    if let pace, let setPace {
+                        Picker("Pace mode", selection: Binding(get: { pace }, set: setPace)) {
+                            ForEach(PaceMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                        }
+                    }
+                    Button("Restart", systemImage: "arrow.counterclockwise") { choose(restart) }
+                    Button("Skip to results", systemImage: "flag.checkered") { choose(finish) }
+                        .disabled(finished)
+                }
+                .navigationTitle("Race controls")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { open = false }
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .presentationDetents([.medium, .large])
+        }
+    }
+}
+
+struct RaceSpeedMenu: View {
+    let speed: Double
+    let onSelect: (Double) -> Void
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            RaceControlLabel(title: "\(speed.formatted())×", showsChevron: true)
+        }
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(RacePlayback.rates, id: \.self) { multiplier in
+                    Button {
+                        onSelect(multiplier)
+                        isPresented = false
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: speed == multiplier ? "checkmark" : "forward")
+                                .frame(width: 18)
+                            Text("\(multiplier.formatted())×")
+                            Spacer(minLength: 12)
+                        }
+                        .font(TryOnTypography.control(size: 15, relativeTo: .body))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(
+                            speed == multiplier ? Color.white.opacity(0.14) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(8)
+            .frame(minWidth: 160)
+            .background(RaceChrome.surface)
+            .presentationCompactAdaptation(.popover)
+        }
+        .accessibilityLabel("Playback speed")
+        .accessibilityValue("\(speed.formatted()) times")
+    }
+}
+
+struct RaceCameraSlotFrameKey: PreferenceKey {
+    nonisolated static let defaultValue = CGRect.zero
+
+    nonisolated static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let frame = nextValue()
+        if !frame.isEmpty { value = frame }
+    }
+}
+
+struct RaceCameraSlot: View {
+    static let coordinateSpace = "TryOn.race.cameraSlot"
+    let height: CGFloat?
+
+    var body: some View {
+        GeometryReader { geometry in
+            Color.clear.preference(
+                key: RaceCameraSlotFrameKey.self,
+                value: geometry.frame(in: .named(Self.coordinateSpace))
+            )
+        }
+        .frame(height: height)
+        .background(RaceChrome.surface, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Evaluate tick-driven overlays inside a child body. The parent owns the
+/// viewport layout and scene lifetime, which do not depend on timing updates.
+struct LiveRaceOverlay<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
+struct RaceViewportDock: ViewModifier {
+    let isDocked: Bool
+    let slot: CGRect
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: isDocked ? nil : .infinity, maxHeight: isDocked ? nil : .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: isDocked ? 12 : 0))
+            .offset(x: isDocked ? slot.minX : 0, y: isDocked ? slot.minY : 0)
+            .ignoresSafeArea(isDocked ? [] : .all)
+            .opacity(isDocked && slot.isEmpty ? 0 : 1)
+            .allowsHitTesting(!isDocked || !slot.isEmpty)
+    }
+}
+
+struct RaceSessionHUD<TrackDetails: View>: View {
+    let isLandscape: Bool
+    let header: RaceModeHeader
+    let cameraMode: RaceCameraMode
+    let lightingStyle: RaceEnvironmentStyle
+    let isPaused: Bool
+    let canPause: Bool
+    let isFinished: Bool
+    let playbackRate: Double
+    let carSpeed: Int
+    let tyre: TyreCompound
+    let tyreAge: Int
+    let notice: String?
+    let pitAction: (() -> Void)?
+    let onCamera: (RaceCameraMode) -> Void
+    let onResetCamera: () -> Void
+    let onLighting: (RaceEnvironmentStyle) -> Void
+    let onPause: () -> Void
+    let onRate: (Double) -> Void
+    let onRestart: () -> Void
+    let onFinish: () -> Void
+    @ViewBuilder let trackDetails: () -> TrackDetails
+
+    @State private var showDetails = false
+    @State private var confirmRestart = false
+    @State private var confirmFinish = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            header
+            Spacer(minLength: 6)
+            if let notice {
+                HStack(spacing: 8) {
+                    Text(notice)
+                        .font(.footnote.weight(.semibold))
+                        .accessibilityAddTraits(.updatesFrequently)
+                    if let pitAction {
+                        Button(action: pitAction) {
+                            RaceControlLabel(title: "Box now")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+                .background(RaceChrome.shell.opacity(0.94), in: RoundedRectangle(cornerRadius: 9))
+            }
+            if isLandscape {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        telemetry
+                        Spacer(minLength: 8)
+                        controls
+                    }
+                    stackedControls
+                }
+            } else {
+                stackedControls
+            }
+        }
+        .padding(.horizontal, isLandscape ? 14 : 12)
+        .padding(.vertical, 6)
+        .foregroundStyle(.white)
+        .sheet(isPresented: $showDetails) {
+            NavigationStack {
+                ScrollView {
+                    trackDetails().padding()
+                }
+                .background(RaceChrome.shell)
+                .navigationTitle("Race details")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showDetails = false }
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+        }
+        .confirmationDialog("Restart this race?", isPresented: $confirmRestart, titleVisibility: .visible) {
+            Button("Restart", role: .destructive, action: onRestart)
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Skip to results?", isPresented: $confirmFinish, titleVisibility: .visible) {
+            Button("Skip to results", role: .destructive, action: onFinish)
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var stackedControls: some View {
+        VStack(spacing: 5) {
+            telemetry.frame(maxWidth: .infinity, alignment: .leading)
+            controls.frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private var telemetry: some View {
+        HStack(spacing: 7) {
+            Text(carSpeed, format: .number)
+                .font(TryOnTypography.display(size: 30, relativeTo: .title2))
+            Text("km/h")
+                .foregroundStyle(RaceChrome.muted)
+            Text("\(tyre.shortCode) · \(tyreAge) \(tyreAge == 1 ? "lap" : "laps")")
+                .foregroundStyle(RaceChrome.amber)
+        }
+        .font(TryOnTypography.control(size: 13, relativeTo: .footnote))
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 44)
+        .background(RaceChrome.shell.opacity(0.94), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .ignore)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("\(carSpeed) kilometers per hour, \(tyre.name) tyres, \(tyreAge) laps old")
+    }
+
+    private var controls: some View {
+        HStack(spacing: 5) {
+            Button(action: onPause) { RaceControlLabel(title: isPaused ? "Resume" : "Pause") }
+                .buttonStyle(.plain)
+                .disabled(!canPause)
+                .opacity(canPause ? 1 : 0.55)
+            RaceCameraMenu(selection: cameraMode, onSelect: onCamera, onReset: onResetCamera)
+            RaceSpeedMenu(speed: playbackRate, onSelect: onRate)
+            RaceMoreControls(
+                paused: isPaused, active: canPause, finished: isFinished,
+                togglePause: onPause, lighting: lightingStyle, setLighting: onLighting,
+                details: { showDetails = true }, restart: { confirmRestart = true },
+                finish: { confirmFinish = true }
+            )
         }
     }
 }

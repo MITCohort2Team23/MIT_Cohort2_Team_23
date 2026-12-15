@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import Foundation
 import SwiftUI
 
@@ -12,6 +13,11 @@ final class GridRivalsStore {
     var selectedCircuit: CircuitData { circuitSelection.selectedCircuit }
     private var cachedSplineCircuitID: String
     private var cachedTrackSpline: TrackSpline
+    func retryTrackGeometry() {
+        cachedSplineCircuitID = selectedCircuit.id
+        cachedTrackSpline = TrackSpline.build(for: selectedCircuit)
+    }
+
     var trackSpline: TrackSpline {
         if cachedSplineCircuitID != selectedCircuit.id {
             let built = TrackSpline.build(for: selectedCircuit)
@@ -50,7 +56,8 @@ final class GridRivalsStore {
 
     private var timeline: GridRivalsTimeline?
     private var raceClockSeconds: Double = 0
-    private var simTask: Task<Void, Never>?
+    @ObservationIgnored private var waitingForScene = false
+    @ObservationIgnored private var simTask: Task<Void, Never>?
 
     init(circuitSelection: SharedCircuitSelection = SharedCircuitSelection()) {
         self.circuitSelection = circuitSelection
@@ -231,7 +238,7 @@ final class GridRivalsStore {
 
     // MARK: - Multiplayer Race Simulation
 
-    func launchMultiplayerRace() {
+    func launchMultiplayerRace(waitForScene: Bool = false) {
         stopSimulationLoop()
         classification = nil
         raceClockSeconds = 0
@@ -248,20 +255,34 @@ final class GridRivalsStore {
             isPaused: false,
             speedMultiplier: 1.0
         )
+        waitingForScene = waitForScene
         step = .raceSimulation
-        startSimulationLoop()
+        if !waitingForScene { startSimulationLoop() }
+    }
+
+    func sceneDidLoad() {
+        guard step == .raceSimulation, waitingForScene else { return }
+        waitingForScene = false
+        if !raceState.isPaused { startSimulationLoop() }
     }
 
     func togglePause() {
+        guard step == .raceSimulation, !raceState.isFinished else { return }
         raceState.isPaused.toggle()
+        if raceState.isPaused {
+            stopSimulationLoop()
+        } else if !waitingForScene {
+            startSimulationLoop()
+        }
     }
 
     func cycleSpeed() {
-        switch raceState.speedMultiplier {
-        case 1.0: raceState.speedMultiplier = 2.0
-        case 2.0: raceState.speedMultiplier = 4.0
-        default:  raceState.speedMultiplier = 1.0
-        }
+        setSpeed(RacePlayback.next(after: raceState.speedMultiplier))
+    }
+
+    func setSpeed(_ multiplier: Double) {
+        guard RacePlayback.rates.contains(multiplier) else { return }
+        raceState.speedMultiplier = multiplier
     }
 
     func setCameraMode(_ mode: RaceCameraMode) {
@@ -281,9 +302,12 @@ final class GridRivalsStore {
     }
 
     func setPaceMode(_ mode: PaceMode) {
-        guard paceMode != mode else { return }
+        let playerFinished = (raceState.userCar?.raceDistance ?? 0) >= Double(raceState.totalLaps)
+        guard paceMode != mode, !playerFinished else { return }
         paceMode = mode
         respliceUserTimelineFromCurrentLap()
+        // A faster final lap can cross the finish while the playback task is suspended.
+        if raceState.isPaused && raceState.isFinished { skipToFinish() }
     }
 
     func restartSimulation() {
@@ -294,84 +318,51 @@ final class GridRivalsStore {
         lightingStyle = prevLighting
     }
 
-    func callPitThisLap(compound nextCompound: TyreCompound) {
-        guard !raceState.isFinished, !(raceState.userCar?.isInPit ?? false) else { return }
-        let currentLap = raceState.userCar?.currentLap ?? raceState.currentLap
-        let targetLap = min(selectedCircuit.totalLaps - 1, max(1, currentLap))
-        guard targetLap < selectedCircuit.totalLaps else { return }
-
-        var updated = userStrategy
-        if let existingIdx = updated.pitLaps.firstIndex(where: { $0 >= targetLap }) {
-            updated.pitLaps[existingIdx] = targetLap
-            let stintIdx = existingIdx + 1
-            if stintIdx < updated.stintCompounds.count {
-                updated.stintCompounds[stintIdx] = nextCompound
-            }
-        } else {
-            updated.pitStopCount += 1
-            updated.pitLaps.append(targetLap)
-            updated.stintCompounds.append(nextCompound)
+    @discardableResult
+    func callPitThisLap(compound nextCompound: TyreCompound) -> Bool {
+        guard step == .raceSimulation, timeline != nil, !raceState.isFinished,
+              let userCar = raceState.userCar, !userCar.isInPit else { return false }
+        let lap = userCar.currentLap
+        guard let updated = userStrategy.boxingThisLap(lap, onto: nextCompound, totalLaps: selectedCircuit.totalLaps) else {
+            return false
         }
-        updated.pitLaps.sort()
         userStrategy = updated
-        if let idx = drivers.firstIndex(where: { $0.isUser }) {
-            drivers[idx].strategy = updated
+        if let index = drivers.firstIndex(where: { $0.isUser }) {
+            drivers[index].strategy = updated
         }
         respliceUserTimelineFromCurrentLap()
+        return true
     }
 
-    func applyAlternativeStrategy(_ option: AlternativeStrategyOption) {
-        guard !raceState.isFinished else { return }
-        let currentLap = raceState.userCar?.currentLap ?? raceState.currentLap
-        var updated = userStrategy
-
-        switch option.action {
-        case .shiftNextPit(let toLap):
-            if let idx = updated.pitLaps.firstIndex(where: { $0 >= currentLap }) {
-                updated.pitLaps[idx] = max(currentLap, min(selectedCircuit.totalLaps - 1, toLap))
-            }
-        case .swapNextCompound(let compound):
-            if let idx = updated.pitLaps.firstIndex(where: { $0 >= currentLap }) {
-                let stintIdx = idx + 1
-                if stintIdx < updated.stintCompounds.count {
-                    updated.stintCompounds[stintIdx] = compound
-                }
-            }
-        case .addExtraStop(let atLap, let compound):
-            let clamped = max(currentLap, min(selectedCircuit.totalLaps - 1, atLap))
-            if !updated.pitLaps.contains(clamped) {
-                updated.pitStopCount += 1
-                updated.pitLaps.append(clamped)
-                updated.pitLaps.sort()
-                updated.stintCompounds.append(compound)
-            }
-        }
-
+    @discardableResult
+    func applyAlternativeStrategy(_ option: AlternativeStrategyOption) -> Bool {
+        guard step == .raceSimulation, timeline != nil, !raceState.isFinished,
+              let userCar = raceState.userCar, !userCar.isInPit,
+              engineerSnapshot.alternatives.contains(where: { $0.matchesReviewedPlan(option) }),
+              let updated = userStrategy.applying(
+                  option.action,
+                  currentLap: userCar.currentLap,
+                  totalLaps: selectedCircuit.totalLaps
+              ) else { return false }
         userStrategy = updated
-        if let idx = drivers.firstIndex(where: { $0.isUser }) {
-            drivers[idx].strategy = updated
+        if let index = drivers.firstIndex(where: { $0.isUser }) {
+            drivers[index].strategy = updated
         }
         respliceUserTimelineFromCurrentLap()
+        return true
     }
 
     private func respliceUserTimelineFromCurrentLap() {
         guard let existing = timeline, let userDriver = drivers.first(where: { $0.isUser }) else { return }
-        let baseSeed = selectedCircuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        let seed = baseSeed + 31 + userDriver.slotIndex * 47
-        let freshLaps = TryOnRaceEngine.computeLapTimes(
+        let splicedLaps = TryOnRaceEngine.replannedLapTimes(
             circuit: selectedCircuit,
             strategy: userStrategy,
-            seed: seed,
-            paceOffset: paceMode.lapTimeDeltaSeconds
+            seed: GridRivalsEngine.seed(circuit: selectedCircuit, driver: userDriver),
+            paceMode: paceMode,
+            currentLap: raceState.userCar?.currentLap ?? raceState.currentLap,
+            existingLaps: existing.lapTimesByDriver[userDriver.id] ?? [],
+            launchPenaltySeconds: GridRivalsEngine.launchPenalty(for: userDriver, among: existing.drivers)
         )
-
-        let existingLaps = existing.lapTimesByDriver[userDriver.id] ?? freshLaps
-        let currentLap = raceState.userCar?.currentLap ?? raceState.currentLap
-        let keepCount = max(0, min(existingLaps.count, currentLap - 1))
-        var splicedLaps = Array(existingLaps.prefix(keepCount))
-        if keepCount < freshLaps.count {
-            splicedLaps.append(contentsOf: freshLaps[keepCount...])
-        }
 
         var cum = [0.0]
         for l in splicedLaps {
@@ -393,7 +384,7 @@ final class GridRivalsStore {
     }
 
     func skipToFinish() {
-        guard let timeline else { return }
+        guard step == .raceSimulation, let timeline else { return }
         stopSimulationLoop()
         raceClockSeconds = timeline.finishClock
         refreshRaceState()
@@ -420,25 +411,25 @@ final class GridRivalsStore {
     private func startSimulationLoop() {
         stopSimulationLoop()
         simTask = Task { @MainActor [weak self] in
-            // 20 Hz SwiftUI state updates while RealityKit interpolates car motion smoothly at 60 FPS
-            let tickNanoseconds: UInt64 = 50_000_000
+            // Sample at 20 Hz. Include scheduling delays but never jump through a long stall.
+            var lastTick = ProcessInfo.processInfo.systemUptime
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: tickNanoseconds)
-                guard !Task.isCancelled, let self, self.timeline != nil else { return }
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let self, self.step == .raceSimulation,
+                      let timeline = self.timeline, !self.raceState.isPaused else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                let elapsed = min(0.15, max(0, now - lastTick))
+                lastTick = now
+                let simRate = timeline.circuit.baseLapTime / 12.0
+                self.raceClockSeconds += elapsed * simRate * self.raceState.speedMultiplier
+                self.refreshRaceState()
 
-                if !self.raceState.isPaused {
-                    let simRate = self.selectedCircuit.baseLapTime / 12.0
-                    self.raceClockSeconds += (1.0 / 20.0) * simRate * self.raceState.speedMultiplier
-                    self.refreshRaceState()
-
-                    if self.raceState.isFinished {
-                        self.stopSimulationLoop()
-                        try? await Task.sleep(nanoseconds: 900_000_000)
-                        if !Task.isCancelled {
-                            self.completeRace()
-                        }
-                        return
-                    }
+                if self.raceState.isFinished {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled, self.step == .raceSimulation else { return }
+                    self.simTask = nil
+                    self.completeRace()
+                    return
                 }
             }
         }

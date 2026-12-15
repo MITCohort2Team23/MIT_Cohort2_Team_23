@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  TryOnRaceEngine.swift
 //  f1
@@ -17,13 +18,31 @@ struct SimulatedTimeline: Equatable {
     let botCumulative: [Double]  // length == totalLaps + 1, index 0 = 0.0
 
     var totalLaps: Int { circuit.totalLaps }
+
+    // Track credits by stop index so moving a scheduled stop never changes a completed lap.
+    func adjustedTimes(rewardedStops: Set<Int>) -> (laps: [Double], cumulative: [Double], bonus: Double) {
+        guard !rewardedStops.isEmpty else { return (userLapTimes, userCumulative, 0) }
+        var laps = userLapTimes
+        var bonus = 0.0
+        for index in rewardedStops where userStrategy.pitLaps.indices.contains(index) {
+            let lap = userStrategy.pitLaps[index]
+            guard lap > 0, lap <= laps.count else { continue }
+            laps[lap - 1] -= TryOnRaceEngine.stopCredit
+            bonus += TryOnRaceEngine.stopCredit
+        }
+        var cumulative = [0.0]
+        cumulative.reserveCapacity(laps.count + 1)
+        for lap in laps { cumulative.append((cumulative.last ?? 0) + lap) }
+        return (laps, cumulative, bonus)
+    }
 }
 
 enum TryOnRaceEngine {
+    static let stopCredit = 0.45
 
     /// Builds a deterministic, reproducible timeline for both YOU and the BOT.
     static func simulate(circuit: CircuitData, userStrategy: RaceStrategy, botStrategy: RaceStrategy) -> SimulatedTimeline {
-        let userSeed = circuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } + 17
+        let userSeed = Self.userSeed(for: circuit)
         let botSeed = userSeed + 53
 
         let userLaps = computeLapTimes(circuit: circuit, strategy: userStrategy, seed: userSeed, paceOffset: 0.0)
@@ -46,6 +65,33 @@ enum TryOnRaceEngine {
             userCumulative: userCum,
             botCumulative: botCum
         )
+    }
+
+    static func userSeed(for circuit: CircuitData) -> Int {
+        circuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } + 17
+    }
+
+    /// Keep completed laps and use the same model for the remaining forecast and the committed plan.
+    static func replannedLapTimes(
+        circuit: CircuitData,
+        strategy: RaceStrategy,
+        seed: Int,
+        paceMode: PaceMode,
+        currentLap: Int,
+        existingLaps: [Double],
+        launchPenaltySeconds: Double = 0
+    ) -> [Double] {
+        var freshLaps = computeLapTimes(
+            circuit: circuit,
+            strategy: strategy,
+            seed: seed,
+            paceOffset: paceMode.lapTimeDeltaSeconds
+        )
+        if !freshLaps.isEmpty {
+            freshLaps[0] += launchPenaltySeconds
+        }
+        let keepCount = min(max(0, currentLap - 1), existingLaps.count, freshLaps.count)
+        return Array(existingLaps.prefix(keepCount)) + Array(freshLaps.dropFirst(keepCount))
     }
 
     static func computeLapTimes(
@@ -104,13 +150,13 @@ enum TryOnRaceEngine {
         at raceClockSeconds: Double,
         timeline: SimulatedTimeline,
         spline: TrackSpline,
-        userPitBonusSeconds: Double,
+        rewardedStops: Set<Int>,
         acknowledgedPitLaps: Set<Int>,
         isPaused: Bool,
         speedMultiplier: Double
     ) -> RaceState {
         let totalLaps = timeline.totalLaps
-        let userCum = adjustCumulative(timeline.userCumulative, pitLaps: timeline.userStrategy.pitLaps, bonus: userPitBonusSeconds)
+        let userCum = timeline.adjustedTimes(rewardedStops: rewardedStops).cumulative
         let botCum = timeline.botCumulative
 
         let maxUserTime = userCum.last ?? 0
@@ -119,6 +165,8 @@ enum TryOnRaceEngine {
 
         let clampedClock = min(max(0, raceClockSeconds), finishClock)
         let finished = raceClockSeconds >= finishClock
+        let userFinished = clampedClock >= maxUserTime
+        let botFinished = clampedClock >= maxBotTime
 
         let uPos = progress(at: clampedClock, cumulative: userCum, pitLaps: timeline.userStrategy.pitLaps, circuit: timeline.circuit, spline: spline)
         let bPos = progress(at: clampedClock, cumulative: botCum, pitLaps: timeline.botStrategy.pitLaps, circuit: timeline.circuit, spline: spline)
@@ -139,8 +187,8 @@ enum TryOnRaceEngine {
         let nextPit = timeline.userStrategy.pitLaps.first { $0 >= userLap }
 
         // User effective distance (lap + trackProgress) determines live running order
-        let userRaceDistance = finished ? Double(totalLaps) : (Double(uPos.lap - 1) + uPos.lapFraction)
-        let botRaceDistance = finished ? Double(totalLaps) : (Double(bPos.lap - 1) + bPos.lapFraction)
+        let userRaceDistance = userFinished ? Double(totalLaps) : (Double(uPos.lap - 1) + uPos.lapFraction)
+        let botRaceDistance = botFinished ? Double(totalLaps) : (Double(bPos.lap - 1) + bPos.lapFraction)
         let userAhead: Bool = {
             if finished {
                 return maxUserTime <= maxBotTime
@@ -193,6 +241,7 @@ enum TryOnRaceEngine {
 
         return RaceState(
             currentLap: leaderLap,
+            userCurrentLap: userLap,
             totalLaps: totalLaps,
             elapsedTime: clampedClock,
             userTotalTime: userDisplayTime,
@@ -222,18 +271,14 @@ enum TryOnRaceEngine {
             statusBanner: banner,
             isPaused: isPaused,
             speedMultiplier: speedMultiplier,
+            hasUserFinished: userFinished,
             isFinished: finished
         )
     }
 
-    static func buildResult(timeline: SimulatedTimeline, userPitBonusSeconds: Double) -> RaceResult {
-        let adjustedUserCum = adjustCumulative(timeline.userCumulative, pitLaps: timeline.userStrategy.pitLaps, bonus: userPitBonusSeconds)
-        var adjustedUserLaps = timeline.userLapTimes
-        if userPitBonusSeconds > 0, let firstPit = timeline.userStrategy.pitLaps.first, firstPit - 1 < adjustedUserLaps.count {
-            adjustedUserLaps[firstPit - 1] = max(45.0, adjustedUserLaps[firstPit - 1] - userPitBonusSeconds)
-        }
-
-        let userTotal = adjustedUserCum.last ?? 0
+    static func buildResult(timeline: SimulatedTimeline, rewardedStops: Set<Int>) -> RaceResult {
+        let adjusted = timeline.adjustedTimes(rewardedStops: rewardedStops)
+        let userTotal = adjusted.cumulative.last ?? 0
         let botTotal = timeline.botCumulative.last ?? 0
         let ahead = userTotal <= botTotal
 
@@ -248,21 +293,14 @@ enum TryOnRaceEngine {
             timeDelta: userTotal - botTotal,
             userPitStops: timeline.userStrategy.pitStopCount,
             botPitStops: timeline.botStrategy.pitStopCount,
-            userPitLossTotal: timeline.userStrategy.estimatedPitLoss(for: timeline.circuit) - userPitBonusSeconds,
+            userPitLossTotal: timeline.userStrategy.estimatedPitLoss(for: timeline.circuit) - adjusted.bonus,
             botPitLossTotal: timeline.botStrategy.estimatedPitLoss(for: timeline.circuit),
-            userLapTimes: adjustedUserLaps,
+            userLapTimes: adjusted.laps,
             botLapTimes: timeline.botLapTimes
         )
     }
 
     // MARK: - Helpers
-
-    private static func adjustCumulative(_ cumulative: [Double], pitLaps: [Int], bonus: Double) -> [Double] {
-        guard bonus > 0, let firstPit = pitLaps.first else { return cumulative }
-        return cumulative.enumerated().map { idx, val in
-            idx >= firstPit ? max(0, val - bonus) : val
-        }
-    }
 
     struct CarProgress {
         let lap: Int
@@ -305,11 +343,15 @@ enum TryOnRaceEngine {
             // Pit entry begins at s = 0.88; car reaches pit box s = 0.97 during pit phase
             let drivingDuration = max(1.0, lapDuration - circuit.pitLossSeconds)
             if elapsedInLap < drivingDuration {
-                let linFrac = elapsedInLap / drivingDuration * 0.93
-                let visualS = Double(spline.visualArcProgress(fromLinearFraction: linFrac))
-                let pitBlend = flowClamp((visualS - 0.86) / 0.06)
+                // Scale after warping so every circuit meets the fixed pit lane at s = 0.93.
+                let linFrac = elapsedInLap / drivingDuration
+                let visualS = Double(spline.visualArcProgress(fromLinearFraction: linFrac)) * 0.93
+                let entry = flowClamp((visualS - 0.86) / 0.06)
+                let exit = exitingPitFromPrevLap ? max(0, 1 - visualS / 0.10) : 0
+                let pitBlend = max(entry, exit)
                 let spdFactor = Double(spline.sample(at: Float(visualS)).speedFactor)
-                let speed = pitBlend > 0.1 ? Int(220 - pitBlend * 140) : Int((98 + spdFactor * 224).rounded())
+                let raw = 98 + spdFactor * 224
+                let speed = Int((raw * (1 - pitBlend) + entry * 80 + exit * 160).rounded())
                 return CarProgress(lap: lapNum, lapFraction: visualS, isInPit: pitBlend > 0.25, isInPitBox: false, hasChangedTyres: false, pitBlend: pitBlend, pitTimerRemaining: 0, speedKmh: speed)
             } else {
                 let pitElapsed = elapsedInLap - drivingDuration

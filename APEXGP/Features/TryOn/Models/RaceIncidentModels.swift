@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  RaceIncidentModels.swift
 //  f1
@@ -12,13 +13,14 @@ import SwiftUI
 // MARK: - Lighting Style UI Helpers
 
 extension RaceEnvironmentStyle: CaseIterable, Identifiable {
-    static var allCases: [RaceEnvironmentStyle] { [.day, .dusk, .night] }
+    static var allCases: [RaceEnvironmentStyle] { [.day, .rain, .dusk, .night] }
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .day:   return "Day"
-        case .dusk:  return "Dusk"
+        case .day:   return "Sunny"
+        case .rain:  return "Rain"
+        case .dusk:  return "Sunset"
         case .night: return "Night"
         }
     }
@@ -26,6 +28,7 @@ extension RaceEnvironmentStyle: CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .day:   return "sun.max.fill"
+        case .rain:  return "cloud.rain.fill"
         case .dusk:  return "sunset.fill"
         case .night: return "moon.stars.fill"
         }
@@ -34,6 +37,7 @@ extension RaceEnvironmentStyle: CaseIterable, Identifiable {
     var accentColor: Color {
         switch self {
         case .day:   return F1.yellow
+        case .rain:  return Color(hex: "38BDF8")
         case .dusk:  return F1.mclaren
         case .night: return Color(hex: "60A5FA")
         }
@@ -41,7 +45,8 @@ extension RaceEnvironmentStyle: CaseIterable, Identifiable {
 
     var next: RaceEnvironmentStyle {
         switch self {
-        case .day:   return .night
+        case .day:   return .rain
+        case .rain:  return .dusk
         case .dusk:  return .night
         case .night: return .day
         }

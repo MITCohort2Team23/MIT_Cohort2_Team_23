@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import SwiftUI
 
 // MARK: - 0. APP + CUSTOM TAB BAR

@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import Foundation
 
 struct GridRivalsTimeline: Equatable {
@@ -36,14 +37,11 @@ enum GridRivalsEngine {
     }
 
     static func simulate(circuit: CircuitData, drivers: [GridRivalDriver]) -> GridRivalsTimeline {
-        let baseSeed = circuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        let fastestReaction = drivers.filter { !$0.didJumpStart }.compactMap(\.reactionMs).min() ?? 220
-
         var lapTimesByDriver: [String: [Double]] = [:]
         var cumulativeByDriver: [String: [Double]] = [:]
 
         for driver in drivers {
-            let seed = baseSeed + 31 + driver.slotIndex * 47
+            let seed = Self.seed(circuit: circuit, driver: driver)
             // Slight pace spread so strategy + tyre wear decide overtakes across the stint
             let paceOffset = driver.isUser ? 0.0 : Double(driver.slotIndex) * 0.05
             var laps = TryOnRaceEngine.computeLapTimes(
@@ -55,16 +53,7 @@ enum GridRivalsEngine {
 
             // Apply starting grid + reaction launch delta to Lap 1 only
             if !laps.isEmpty {
-                let gridSlotPenalty = Double(max(0, driver.startingGridPosition - 1)) * 0.35
-                let reactionPenalty: Double
-                if driver.didJumpStart {
-                    reactionPenalty = 1.6
-                } else if let ms = driver.reactionMs {
-                    reactionPenalty = max(0.0, Double(ms - fastestReaction) / 1000.0)
-                } else {
-                    reactionPenalty = 0.25
-                }
-                laps[0] += gridSlotPenalty + reactionPenalty
+                laps[0] += launchPenalty(for: driver, among: drivers)
             }
 
             var cum = [0.0]
@@ -82,6 +71,18 @@ enum GridRivalsEngine {
             lapTimesByDriver: lapTimesByDriver,
             cumulativeByDriver: cumulativeByDriver
         )
+    }
+
+    static func seed(circuit: CircuitData, driver: GridRivalDriver) -> Int {
+        circuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } + 31 + driver.slotIndex * 47
+    }
+
+    static func launchPenalty(for driver: GridRivalDriver, among drivers: [GridRivalDriver]) -> Double {
+        let gridSlotPenalty = Double(max(0, driver.startingGridPosition - 1)) * 0.35
+        if driver.didJumpStart { return gridSlotPenalty + 1.6 }
+        guard let reaction = driver.reactionMs else { return gridSlotPenalty + 0.25 }
+        let fastest = drivers.filter { !$0.didJumpStart }.compactMap(\.reactionMs).min() ?? 220
+        return gridSlotPenalty + max(0, Double(reaction - fastest) / 1000)
     }
 
     static func state(
@@ -110,8 +111,10 @@ enum GridRivalsEngine {
             let displayCompoundLap = (prog.isInPitBox || prog.hasChangedTyres) ? min(totalLaps, carLap + 1) : carLap
             let info = driver.strategy.compound(forLap: finished ? totalLaps : displayCompoundLap, totalLaps: totalLaps)
             let pitsDone = driver.strategy.pitLaps.filter { carLap > $0 || finished }.count
-            let totalTime = min(clampedClock, cum.last ?? 0.0)
-            let raceDist = finished ? Double(totalLaps) : (Double(prog.lap - 1) + prog.lapFraction)
+            let finishTime = cum.last ?? 0
+            let totalTime = min(clampedClock, finishTime)
+            let carFinished = cum.count > 1 && clampedClock >= finishTime
+            let raceDist = carFinished ? Double(totalLaps) : (Double(prog.lap - 1) + prog.lapFraction)
 
             return GridRivalCarTelemetry(
                 id: driver.id,
@@ -131,16 +134,13 @@ enum GridRivalsEngine {
             )
         }
 
-        // Sort live running order: finished races rank by total finish time; live races by distance covered
+        // A car that has crossed the line stays ahead of cars still racing.
         telemetry.sort { lhs, rhs in
-            if finished {
-                let lMax = timeline.cumulativeByDriver[lhs.id]?.last ?? 0
-                let rMax = timeline.cumulativeByDriver[rhs.id]?.last ?? 0
-                if lMax != rMax { return lMax < rMax }
-                return lhs.driver.startingGridPosition < rhs.driver.startingGridPosition
-            }
             if lhs.raceDistance != rhs.raceDistance {
                 return lhs.raceDistance > rhs.raceDistance
+            }
+            if lhs.raceDistance >= Double(totalLaps), lhs.totalTime != rhs.totalTime {
+                return lhs.totalTime < rhs.totalTime
             }
             return lhs.driver.startingGridPosition < rhs.driver.startingGridPosition
         }
@@ -152,7 +152,7 @@ enum GridRivalsEngine {
             telemetry[idx].position = idx + 1
             if idx == 0 {
                 telemetry[idx].gapToLeader = 0
-            } else if finished {
+            } else if telemetry[idx].raceDistance >= Double(totalLaps) {
                 let carFinal = timeline.cumulativeByDriver[telemetry[idx].id]?.last ?? 0
                 telemetry[idx].gapToLeader = max(0, carFinal - leaderFinalTime)
             } else {

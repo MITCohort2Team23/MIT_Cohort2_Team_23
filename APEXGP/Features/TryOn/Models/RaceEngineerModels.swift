@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  RaceEngineerModels.swift
 //  f1
@@ -77,6 +78,63 @@ struct AlternativeStrategyOption: Identifiable, Equatable {
     let deltaSeconds: Double
     let recommendedCompound: TyreCompound
     let action: AlternativeStrategyAction
+    let targetLap: Int
+    let sourceStrategy: RaceStrategy
+
+    /// Exact totals can accumulate different rounding at a lap boundary.
+    func matchesReviewedPlan(_ reviewed: Self) -> Bool {
+        id == reviewed.id && action == reviewed.action && targetLap == reviewed.targetLap
+            && sourceStrategy == reviewed.sourceStrategy
+            && abs(deltaSeconds - reviewed.deltaSeconds) < 0.05
+    }
+}
+
+extension RaceStrategy {
+    func applying(
+        _ action: AlternativeStrategyAction,
+        currentLap: Int,
+        totalLaps: Int
+    ) -> RaceStrategy? {
+        guard currentLap > 0, currentLap < totalLaps else { return nil }
+        let nextIndex = pitLaps.firstIndex { $0 >= currentLap }
+        var updated = self
+
+        switch action {
+        case .shiftNextPit(let lap):
+            guard let index = nextIndex,
+                  pitLaps[index] > currentLap,
+                  lap > currentLap,
+                  lap != pitLaps[index],
+                  lap < totalLaps,
+                  index + 1 == pitLaps.count || lap < pitLaps[index + 1] else { return nil }
+            updated.pitLaps[index] = lap
+        case .swapNextCompound(let compound):
+            guard let index = nextIndex, index + 1 < stintCompounds.count,
+                  stintCompounds[index + 1] != compound else { return nil }
+            updated.stintCompounds[index + 1] = compound
+        case .addExtraStop(let lap, let compound):
+            guard nextIndex == nil, lap > currentLap, lap < totalLaps else { return nil }
+            updated.pitStopCount += 1
+            updated.pitLaps.append(lap)
+            updated.stintCompounds.append(compound)
+        }
+        return updated
+    }
+
+    func boxingThisLap(_ lap: Int, onto compound: TyreCompound, totalLaps: Int) -> RaceStrategy? {
+        guard lap > 0, lap < totalLaps else { return nil }
+        var updated = self
+        if let index = pitLaps.firstIndex(where: { $0 >= lap }) {
+            guard index + 1 < stintCompounds.count else { return nil }
+            updated.pitLaps[index] = lap
+            updated.stintCompounds[index + 1] = compound
+        } else {
+            updated.pitStopCount += 1
+            updated.pitLaps.append(lap)
+            updated.stintCompounds.append(compound)
+        }
+        return updated
+    }
 }
 
 // MARK: - Engineer Radio Message
@@ -195,13 +253,15 @@ enum RaceEngineerCalculator {
         circuit: CircuitData,
         strategy: RaceStrategy,
         spline: TrackSpline,
-        userPitBonusSeconds: Double,
-        paceMode: PaceMode = .balanced
+        rewardedStops: Set<Int>,
+        paceMode: PaceMode = .balanced,
+        strategySeed: Int? = nil,
+        launchPenaltySeconds: Double = 0
     ) -> RaceEngineerSnapshot {
         let totalLaps = max(1, circuit.totalLaps)
-        let currentLap = min(totalLaps, max(1, raceState.currentLap))
-        let progress = raceState.isFinished ? 1.0 : flowClamp(raceState.userTrackProgress)
-        let completedDistance = raceState.isFinished ? Double(totalLaps) : (Double(currentLap - 1) + progress)
+        let currentLap = min(totalLaps, max(1, raceState.userCurrentLap))
+        let progress = raceState.hasUserFinished ? 1.0 : flowClamp(raceState.userTrackProgress)
+        let completedDistance = Double(currentLap - 1) + progress
         let remainingRaceLaps = max(0.0, Double(totalLaps) - completedDistance)
 
         // MARK: 1. Tyre Management
@@ -260,42 +320,50 @@ enum RaceEngineerCalculator {
         // Base fuel burn scales realistically with circuit length (~0.36 kg per km)
         let baseFuelPerLap = max(1.35, min(2.65, circuit.length * 0.36))
         let fuelStartKg = baseFuelPerLap * Double(totalLaps) * 1.035
-        let compoundBurnFactor: Double = {
-            switch compound {
+        func burnFactor(for tyre: TyreCompound) -> Double {
+            switch tyre {
             case .soft:   return 1.035
             case .medium: return 1.000
             case .hard:   return 0.975
             }
-        }()
+        }
         let currentBurnRate: Double = {
             if raceState.isPittingUser { return baseFuelPerLap * 0.62 }
             if raceState.userSpeedKmh < 5 { return baseFuelPerLap * 0.25 }
-            return baseFuelPerLap * compoundBurnFactor * paceMode.fuelBurnMultiplier * (0.94 + speedFactor * 0.12)
+            return baseFuelPerLap * burnFactor(for: compound) * paceMode.fuelBurnMultiplier * (0.94 + speedFactor * 0.12)
         }()
         let fuelBurned = min(fuelStartKg * 0.985, completedDistance * baseFuelPerLap * 1.005 * paceMode.fuelBurnMultiplier)
         let fuelRemainingKg = max(0.5, fuelStartKg - fuelBurned)
         let fuelPct = flowClamp(fuelRemainingKg / max(1.0, fuelStartKg)) * 100.0
-        let estFuelLaps = fuelRemainingKg / max(0.6, currentBurnRate)
+        // A pit stop or the starting grid temporarily lowers the live rate. Use the
+        // remaining stint mix and selected pace for the finish-distance forecast.
+        let remainingCompoundEquivalent = stints.reduce(0.0) { result, stint in
+            let start = max(completedDistance, Double(stint.startLap - 1))
+            let remaining = max(0, Double(stint.endLap) - start)
+            return result + remaining * burnFactor(for: stint.compound)
+        }
+        let forecastCompoundFactor = remainingRaceLaps > 0
+            ? remainingCompoundEquivalent / remainingRaceLaps
+            : burnFactor(for: compound)
+        let forecastBurnRate = baseFuelPerLap * forecastCompoundFactor * paceMode.fuelBurnMultiplier * 1.005
+        let estFuelLaps = fuelRemainingKg / max(0.6, forecastBurnRate)
         let fuelMarginLaps = estFuelLaps - remainingRaceLaps
 
         // MARK: 3. Live Race Timing & Sectors
-        let userLaps = timeline?.userLapTimes ?? []
+        let adjusted = timeline?.adjustedTimes(rewardedStops: rewardedStops)
+        let userLaps = adjusted?.laps ?? []
         let botLaps = timeline?.botLapTimes ?? []
-        let userCum = adjustedCumulative(
-            timeline?.userCumulative ?? [],
-            pitLaps: strategy.pitLaps,
-            bonus: userPitBonusSeconds
-        )
+        let userCum = adjusted?.cumulative ?? []
 
         let lapIndex = max(0, min(totalLaps - 1, currentLap - 1))
         let lapStartClock = lapIndex < userCum.count ? userCum[lapIndex] : 0.0
         let currentLapTime: Double = {
-            if raceState.isFinished, let last = userLaps.last { return last }
+            if raceState.hasUserFinished, let last = userLaps.last { return last }
             return max(0.0, raceClockSeconds - lapStartClock)
         }()
 
         let completedUserLaps: [Double] = {
-            let count = raceState.isFinished ? userLaps.count : max(0, currentLap - 1)
+            let count = raceState.hasUserFinished ? userLaps.count : max(0, currentLap - 1)
             return Array(userLaps.prefix(count))
         }()
         let lastLapTime = completedUserLaps.last
@@ -305,7 +373,7 @@ enum RaceEngineerCalculator {
             lapIndex: lapIndex,
             progress: progress,
             currentLapTime: currentLapTime,
-            isFinished: raceState.isFinished,
+            isFinished: raceState.hasUserFinished,
             userLaps: userLaps,
             botLaps: botLaps,
             circuit: circuit
@@ -326,7 +394,8 @@ enum RaceEngineerCalculator {
         let recommendedPitWindow: String = {
             guard let nextPit else { return "FINAL STINT" }
             let lo = max(currentLap, nextPit - 1)
-            let hi = min(totalLaps - 1, nextPit + 2)
+            let laterStop = strategy.pitLaps.first { $0 > nextPit } ?? totalLaps
+            let hi = min(laterStop - 1, nextPit + 2)
             return "L\(lo) – L\(max(lo, hi))"
         }()
 
@@ -335,12 +404,18 @@ enum RaceEngineerCalculator {
             return strategy.compound(forLap: min(totalLaps, nextPit + 1), totalLaps: totalLaps).compound
         }()
 
-        let effectivePitLoss = max(12.0, circuit.pitLossSeconds - userPitBonusSeconds)
-        let alternatives = computeAlternativeStrategies(
+        let nextStopIndex = nextPit.flatMap { strategy.pitLaps.firstIndex(of: $0) }
+        let upcomingPitBonus = nextStopIndex.map { rewardedStops.contains($0) } == true ? TryOnRaceEngine.stopCredit : 0
+        let effectivePitLoss = max(0, circuit.pitLossSeconds - upcomingPitBonus)
+        let alternatives = raceState.hasUserFinished || raceState.isPittingUser ? [] : computeAlternativeStrategies(
             circuit: circuit,
             strategy: strategy,
             currentLap: currentLap,
-            nextPit: nextPit
+            nextPit: nextPit,
+            seed: strategySeed ?? TryOnRaceEngine.userSeed(for: circuit),
+            paceMode: paceMode,
+            userLapTimes: timeline?.userLapTimes ?? [],
+            launchPenaltySeconds: launchPenaltySeconds
         )
 
         // MARK: 5. Car Telemetry (Speed, Gear, RPM, Throttle, Brake)
@@ -493,7 +568,8 @@ enum RaceEngineerCalculator {
         )
 
         let syntheticState = RaceState(
-            currentLap: currentLap,
+            currentLap: multiState.currentLap,
+            userCurrentLap: currentLap,
             totalLaps: totalLaps,
             elapsedTime: multiState.elapsedTime,
             userTotalTime: userCar?.totalTime ?? multiState.elapsedTime,
@@ -523,6 +599,7 @@ enum RaceEngineerCalculator {
             statusBanner: multiState.statusBanner,
             isPaused: multiState.isPaused,
             speedMultiplier: multiState.speedMultiplier,
+            hasUserFinished: (userCar?.raceDistance ?? 0) >= Double(totalLaps),
             isFinished: multiState.isFinished
         )
 
@@ -533,8 +610,12 @@ enum RaceEngineerCalculator {
             circuit: circuit,
             strategy: strategy,
             spline: spline,
-            userPitBonusSeconds: 0,
-            paceMode: paceMode
+            rewardedStops: [],
+            paceMode: paceMode,
+            strategySeed: userCar.map { GridRivalsEngine.seed(circuit: circuit, driver: $0.driver) },
+            launchPenaltySeconds: userCar.map {
+                GridRivalsEngine.launchPenalty(for: $0.driver, among: timeline?.drivers ?? [])
+            } ?? 0
         )
 
         let aheadText = aheadCar.map { String(format: "-%.2fs (%@)", gapToAhead, $0.driver.shortCode) } ?? "LEADER"
@@ -581,13 +662,6 @@ enum RaceEngineerCalculator {
     }
 
     // MARK: - Private Calculation Helpers
-
-    private static func adjustedCumulative(_ cumulative: [Double], pitLaps: [Int], bonus: Double) -> [Double] {
-        guard bonus > 0, let firstPit = pitLaps.first else { return cumulative }
-        return cumulative.enumerated().map { idx, val in
-            idx >= firstPit ? max(0, val - bonus) : val
-        }
-    }
 
     private static func buildTyreHistory(
         totalLaps: Int,
@@ -682,97 +756,95 @@ enum RaceEngineerCalculator {
         }
     }
 
-    private static var cachedAltKey: String = ""
+    private struct AlternativeCacheKey: Equatable {
+        let circuitID: String
+        let strategy: RaceStrategy
+        let currentLap: Int
+        let nextPit: Int?
+        let seed: Int
+        let paceMode: PaceMode
+        let userLapTimes: [Double]
+        let launchPenaltySeconds: Double
+    }
+
+    private static var cachedAltKey: AlternativeCacheKey?
     private static var cachedAltOptions: [AlternativeStrategyOption] = []
 
     private static func computeAlternativeStrategies(
         circuit: CircuitData,
         strategy: RaceStrategy,
         currentLap: Int,
-        nextPit: Int?
+        nextPit: Int?,
+        seed: Int,
+        paceMode: PaceMode,
+        userLapTimes: [Double],
+        launchPenaltySeconds: Double
     ) -> [AlternativeStrategyOption] {
-        let key = "\(circuit.id)_\(currentLap)_\(nextPit ?? -1)_\(strategy.pitLaps)_\(strategy.stintCompounds.map(\.rawValue))"
-        if key == cachedAltKey {
-            return cachedAltOptions
-        }
+        let key = AlternativeCacheKey(
+            circuitID: circuit.id,
+            strategy: strategy,
+            currentLap: currentLap,
+            nextPit: nextPit,
+            seed: seed,
+            paceMode: paceMode,
+            userLapTimes: userLapTimes,
+            launchPenaltySeconds: launchPenaltySeconds
+        )
+        if key == cachedAltKey { return cachedAltOptions }
 
         let totalLaps = circuit.totalLaps
-        let seed = circuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } + 17
-        let baselineTotal = TryOnRaceEngine.computeLapTimes(
+        let modeledBaseline = userLapTimes.isEmpty ? TryOnRaceEngine.replannedLapTimes(
             circuit: circuit,
             strategy: strategy,
             seed: seed,
-            paceOffset: 0.0
-        ).reduce(0, +)
-
+            paceMode: paceMode,
+            currentLap: currentLap,
+            existingLaps: [],
+            launchPenaltySeconds: launchPenaltySeconds
+        ) : userLapTimes
+        let baselineRemaining = modeledBaseline.dropFirst(currentLap - 1).reduce(0, +)
         var options: [AlternativeStrategyOption] = []
 
-        if let nextPit, let pitIdx = strategy.pitLaps.firstIndex(of: nextPit) {
-            let nextStintIdx = pitIdx + 1
-            let plannedNextComp = nextStintIdx < strategy.stintCompounds.count ? strategy.stintCompounds[nextStintIdx] : .hard
+        func appendOption(id: String, lap: Int, compound: TyreCompound, action: AlternativeStrategyAction) {
+            guard let alternative = strategy.applying(action, currentLap: currentLap, totalLaps: totalLaps) else {
+                return
+            }
+            let replanned = TryOnRaceEngine.replannedLapTimes(
+                circuit: circuit,
+                strategy: alternative,
+                seed: seed,
+                paceMode: paceMode,
+                currentLap: currentLap,
+                existingLaps: userLapTimes,
+                launchPenaltySeconds: launchPenaltySeconds
+            )
+            let remaining = replanned.dropFirst(currentLap - 1).reduce(0, +)
+            options.append(AlternativeStrategyOption(
+                id: id,
+                title: "Box lap \(lap) · \(compound.name)",
+                detail: "Estimated finish time vs current plan",
+                deltaSeconds: remaining - baselineRemaining,
+                recommendedCompound: compound,
+                action: action,
+                targetLap: lap,
+                sourceStrategy: strategy
+            ))
+        }
 
-            // Option A: Undercut (-1 lap)
-            if nextPit - 1 > currentLap {
-                var alt = strategy
-                alt.pitLaps[pitIdx] = nextPit - 1
-                let altTotal = TryOnRaceEngine.computeLapTimes(circuit: circuit, strategy: alt, seed: seed, paceOffset: 0.0).reduce(0, +)
-                options.append(AlternativeStrategyOption(
-                    id: "undercut",
-                    title: "Undercut Lap \(nextPit - 1)",
-                    detail: "Box 1 lap early onto \(plannedNextComp.name)s for clean air",
-                    deltaSeconds: altTotal - baselineTotal,
-                    recommendedCompound: plannedNextComp,
-                    action: .shiftNextPit(toLap: nextPit - 1)
-                ))
-            }
+        if let nextPit, let pitIndex = strategy.pitLaps.firstIndex(of: nextPit),
+           pitIndex + 1 < strategy.stintCompounds.count {
+            let nextCompound = strategy.stintCompounds[pitIndex + 1]
+            appendOption(id: "undercut", lap: nextPit - 1, compound: nextCompound,
+                         action: .shiftNextPit(toLap: nextPit - 1))
+            appendOption(id: "extend", lap: nextPit + 2, compound: nextCompound,
+                         action: .shiftNextPit(toLap: nextPit + 2))
 
-            // Option B: Extend stint (+2 laps)
-            if nextPit + 2 < totalLaps {
-                var alt = strategy
-                alt.pitLaps[pitIdx] = nextPit + 2
-                let altTotal = TryOnRaceEngine.computeLapTimes(circuit: circuit, strategy: alt, seed: seed, paceOffset: 0.0).reduce(0, +)
-                options.append(AlternativeStrategyOption(
-                    id: "extend",
-                    title: "Extend to Lap \(nextPit + 2)",
-                    detail: "Stay out 2 laps longer to shorten final stint",
-                    deltaSeconds: altTotal - baselineTotal,
-                    recommendedCompound: plannedNextComp,
-                    action: .shiftNextPit(toLap: nextPit + 2)
-                ))
-            }
-
-            // Option C: Alternative compound for next stint
-            let altComp: TyreCompound = plannedNextComp == .hard ? .medium : .hard
-            var alt = strategy
-            if nextStintIdx < alt.stintCompounds.count {
-                alt.stintCompounds[nextStintIdx] = altComp
-                let altTotal = TryOnRaceEngine.computeLapTimes(circuit: circuit, strategy: alt, seed: seed, paceOffset: 0.0).reduce(0, +)
-                options.append(AlternativeStrategyOption(
-                    id: "compound",
-                    title: "Switch to \(altComp.name)s",
-                    detail: "Swap next stint compound at Lap \(nextPit)",
-                    deltaSeconds: altTotal - baselineTotal,
-                    recommendedCompound: altComp,
-                    action: .swapNextCompound(to: altComp)
-                ))
-            }
-        } else {
-            // Final stint: evaluate an opportunistic splash-and-dash onto Softs
-            if currentLap < totalLaps - 2 {
-                var alt = strategy
-                alt.pitStopCount += 1
-                alt.pitLaps.append(currentLap + 1)
-                alt.stintCompounds.append(.soft)
-                let altTotal = TryOnRaceEngine.computeLapTimes(circuit: circuit, strategy: alt, seed: seed, paceOffset: 0.0).reduce(0, +)
-                options.append(AlternativeStrategyOption(
-                    id: "soft-sprint",
-                    title: "Late Soft Sprint (L\(currentLap + 1))",
-                    detail: "Extra stop for fresh Softs to attack fastest lap",
-                    deltaSeconds: altTotal - baselineTotal,
-                    recommendedCompound: .soft,
-                    action: .addExtraStop(atLap: currentLap + 1, compound: .soft)
-                ))
-            }
+            let alternative = nextCompound == .hard ? TyreCompound.medium : .hard
+            appendOption(id: "compound", lap: nextPit, compound: alternative,
+                         action: .swapNextCompound(to: alternative))
+        } else if currentLap < totalLaps - 2 {
+            appendOption(id: "soft-sprint", lap: currentLap + 1, compound: .soft,
+                         action: .addExtraStop(atLap: currentLap + 1, compound: .soft))
         }
 
         cachedAltKey = key

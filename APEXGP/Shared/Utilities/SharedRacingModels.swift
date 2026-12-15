@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import SwiftUI
 
 // MARK: - 2. MODELS

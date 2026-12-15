@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import SwiftUI
 
 struct FlowResultsView: View {
@@ -23,12 +24,9 @@ struct FlowResultsView: View {
                     statusBanner
                     driverComparison.reveal(appeared, 1)
                     traceCard.reveal(appeared, 2)
-                    if !m.tyreStints[0].isEmpty || !m.tyreStints[1].isEmpty || !m.lapSummaries[0].isEmpty || !m.lapSummaries[1].isEmpty {
-                        stintsAndLapsCard.reveal(appeared, 3)
-                    }
                     keyMoments
                         .id("keyMomentsSection")
-                        .reveal(appeared, 4)
+                        .reveal(appeared, 3)
                 }
                 .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 24)
             }

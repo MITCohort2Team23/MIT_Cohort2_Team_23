@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  TryOn3DTrackBuilder.swift
 //  f1
@@ -326,9 +327,12 @@ final class TrackSpline {
 
     /// Returns world position & tangent including smooth pit-lane lateral offset.
     func carPose(at s: Float, pitBlend: Float, raceLaneOffset: Float) -> (position: SIMD3<Float>, tangent: SIMD3<Float>, speedFactor: Float) {
-        let samp = sample(at: s)
+        carPose(from: sample(at: s), pitBlend: pitBlend, raceLaneOffset: raceLaneOffset)
+    }
+
+    func carPose(from sample: TrackSample, pitBlend: Float, raceLaneOffset: Float) -> (position: SIMD3<Float>, tangent: SIMD3<Float>, speedFactor: Float) {
         let lateral = raceLaneOffset * (1.0 - pitBlend) + pitOffset * pitBlend
-        return (samp.position + samp.right * lateral, samp.tangent, samp.speedFactor)
+        return (sample.position + sample.right * lateral, sample.tangent, sample.speedFactor)
     }
 
     /// Pit box world position at s = 0.97 on the pit lane.
@@ -392,20 +396,42 @@ final class TrackSpline {
 
 @MainActor
 enum TryOn3DTrackBuilder {
+    private enum Scenery {
+        case park, permanent, street, dry
+
+        init(circuitID: String) {
+            switch circuitID {
+            case "australia", "canada": self = .park
+            case "monaco", "azerbaijan", "singapore", "las-vegas", "miami", "madrid": self = .street
+            case "bahrain", "saudi-arabia", "qatar", "abu-dhabi": self = .dry
+            default: self = .permanent
+            }
+        }
+
+        var treeCount: Int {
+            switch self {
+            case .park: 45
+            case .permanent: 34
+            case .street: 12
+            case .dry: 6
+            }
+        }
+    }
 
     static func buildEnvironment(
         for circuit: CircuitData,
         spline: TrackSpline,
         style: RaceEnvironmentStyle
-    ) -> (root: Entity, startLights: [ModelEntity], pitCrew: [Entity], spareTyres: [Entity], skyDome: ModelEntity, nightLights: [PointLight]) {
+    ) -> (root: Entity, startLights: [ModelEntity], pitCrew: [Entity], spareTyres: [Entity], skyDome: ModelEntity, nightLights: FloodlightRig) {
         let root = Entity()
         let halfW = spline.trackWidth * 0.5
+        let scenery = Scenery(circuitID: circuit.id)
 
         // 0. Sky dome
         let skyDome = addSkyDome(to: root, spline: spline, style: style)
 
         // 1. Textured grass ground plane
-        addGroundPlane(to: root, spline: spline)
+        addGroundPlane(to: root, spline: spline, scenery: scenery)
 
         // 2. Runoff apron ribbon under track
         if let runoffMesh = generateRibbonMesh(
@@ -431,33 +457,38 @@ enum TryOn3DTrackBuilder {
             outerOffset: halfW,
             y: 0.02,
             closed: true,
-            metersPerRepeat: 10.0
+            metersPerRepeat: 4.0
         ) {
-            let asphaltMat = RaceTextureLibrary.pbr(
-                color: .white,
-                texture: RaceTextureLibrary.asphalt(),
-                roughness: 0.78,
-                metallic: 0.05,
-                doubleSided: true
-            )
-            root.addChild(ModelEntity(mesh: asphaltMesh, materials: [asphaltMat]))
+            let asphaltEntity = ModelEntity(mesh: asphaltMesh, materials: [RaceTextureLibrary.roadMaterial(wet: style == .rain)])
+            asphaltEntity.name = "RacingAsphalt"
+            root.addChild(asphaltEntity)
         }
 
-        // 3b. Rubbered-in racing line groove
-        if let grooveMesh = generateRibbonMesh(
+        // Shortened, irregular rubber marks near braking entries and exits.
+        if let rubberMask = RaceTextureLibrary.racingRubber(),
+           let rubberMesh = generateRibbonMesh(
             spline: spline,
-            innerOffset: -halfW * 0.34,
-            outerOffset: halfW * 0.34,
-            y: 0.024,
+            innerOffset: -halfW * 0.36,
+            outerOffset: halfW * 0.36,
+            y: 0.029,
             closed: true,
-            metersPerRepeat: 10.0
+            metersPerRepeat: halfW * 0.72,
+            segmentFilter: { index in
+                let s = spline.samples[index]
+                let approaching = spline.sample(at: s.s + 7 / spline.totalLength)
+                let exiting = spline.sample(at: s.s - 4 / spline.totalLength)
+                return s.curvature > 0.30 || approaching.curvature > 0.39 || exiting.curvature > 0.45
+            }
         ) {
-            let grooveMat = RaceTextureLibrary.pbr(
-                color: UIColor(red: 0.075, green: 0.08, blue: 0.10, alpha: 1.0),
-                roughness: 0.56,
+            var rubberMaterial = RaceTextureLibrary.pbr(
+                color: UIColor(white: 0.04, alpha: 1),
+                roughness: 0.94,
                 doubleSided: true
             )
-            root.addChild(ModelEntity(mesh: grooveMesh, materials: [grooveMat]))
+            rubberMaterial.blending = .transparent(opacity: .init(texture: RaceTextureLibrary.opacityMap(rubberMask)))
+            let rubber = ModelEntity(mesh: rubberMesh, materials: [rubberMaterial])
+            rubber.components.set(DynamicLightShadowComponent(castsShadow: false))
+            root.addChild(rubber)
         }
 
         // 4. White track boundary lines
@@ -478,6 +509,7 @@ enum TryOn3DTrackBuilder {
 
         // 7. Continuous Armco barriers & tyre walls + 3D overpass bridge deck/pillars (Suzuka)
         addSafetyBarriers(to: root, spline: spline)
+        addCatchFence(to: root, spline: spline)
         addOverpassBridge(to: root, spline: spline, halfWidth: halfW)
 
         // 8. Pit complex (pit lane, pit wall, speed line, garages, doors, pit box)
@@ -489,9 +521,13 @@ enum TryOn3DTrackBuilder {
         // 10. Tiered grandstands with crowd texture + sponsor boards
         addGrandstands(to: root, spline: spline)
         addSponsorBoards(to: root, spline: spline)
+        addBrakingBoards(to: root, spline: spline)
 
-        // 11. Trees scattered outside circuit + floodlights (with night/dusk PointLights)
-        addTrees(to: root, circuit: circuit, spline: spline)
+        // 11. Circuit-appropriate vegetation and night lighting.
+        addTrees(to: root, circuit: circuit, spline: spline, scenery: scenery)
+        if scenery == .street {
+            addStreetBackdrop(to: root, circuit: circuit, spline: spline)
+        }
         let nightLights = addFloodlights(to: root, spline: spline, style: style)
 
         // 12. Animated 8-member pit crew & 4 spare tyres
@@ -514,20 +550,62 @@ enum TryOn3DTrackBuilder {
 
     // MARK: - Sky Dome & Ground
 
+    // Both race modes and all presets use the same camera-centred dome.
+    private static var domeMesh: (radius: Float, mesh: MeshResource)?
+
+    private static func skyMesh(radius: Float) -> MeshResource {
+        if let cached = domeMesh, cached.radius == radius { return cached.mesh }
+        let mesh = buildDomeMesh(radius: radius)
+        domeMesh = (radius, mesh)
+        return mesh
+    }
+
+    // Inside view. The middle column faces -Z, the upper pole is +Y.
+    // Separate seam vertices keep interpolation local to each side of the photo.
+    private static func buildDomeMesh(radius: Float) -> MeshResource {
+        let columns = 96, rows = 48
+        var positions: [SIMD3<Float>] = []
+        var uv: [SIMD2<Float>] = []
+        var indices: [UInt32] = []
+        for row in 0...rows {
+            let v = Float(row) / Float(rows)
+            let elevation = (v - 0.5) * Float.pi
+            for column in 0...columns {
+                let u = Float(column) / Float(columns)
+                let angle = (u - 0.5) * 2 * Float.pi
+                let radial = radius * cos(elevation)
+                positions.append(SIMD3(radial * sin(angle), radius * sin(elevation), -radial * cos(angle)))
+                uv.append(SIMD2(u, v))
+                if row < rows && column < columns {
+                    let a = UInt32(row * (columns + 1) + column)
+                    let b = a + UInt32(columns + 1)
+                    if row > 0 { indices.append(contentsOf: [a, a + 1, b]) }
+                    if row < rows - 1 { indices.append(contentsOf: [b, a + 1, b + 1]) }
+                }
+            }
+        }
+        var desc = MeshDescriptor(name: "TryOnSkyDome")
+        desc.positions = MeshBuffer(positions)
+        desc.textureCoordinates = MeshBuffers.TextureCoordinates(uv)
+        desc.primitives = .triangles(indices)
+        return (try? MeshResource.generate(from: [desc])) ?? .generateSphere(radius: radius)
+    }
+
     private static func addSkyDome(to root: Entity, spline: TrackSpline, style: RaceEnvironmentStyle) -> ModelEntity {
         let skyRadius = spline.boundsRadius * 4.0
-        let skyMesh = MeshResource.generateSphere(radius: skyRadius)
+        let skyMesh = Self.skyMesh(radius: skyRadius)
         let skyEntity = ModelEntity(mesh: skyMesh, materials: [])
+        skyEntity.components.set(DynamicLightShadowComponent(castsShadow: false))
         applySkyMaterial(to: skyEntity, style: style)
         skyEntity.position = spline.boundsCenter
         root.addChild(skyEntity)
         return skyEntity
     }
 
-    private static func addGroundPlane(to root: Entity, spline: TrackSpline) {
+    private static func addGroundPlane(to root: Entity, spline: TrackSpline, scenery: Scenery) {
         let groundSize = spline.boundsRadius * 8.0
         let half = groundSize * 0.5
-        let uvRepeats = max(16.0, groundSize / 16.0)
+        let uvRepeats = max(16.0, groundSize / 5.0)
 
         let positions: [SIMD3<Float>] = [
             SIMD3<Float>(-half, -0.05, -half),
@@ -551,19 +629,46 @@ enum TryOn3DTrackBuilder {
         desc.primitives = .triangles(indices)
 
         guard let mesh = try? MeshResource.generate(from: [desc]) else { return }
-        let grassMat = RaceTextureLibrary.pbr(
-            color: .white,
-            texture: RaceTextureLibrary.grass(),
-            roughness: 0.95,
-            metallic: 0.0,
-            doubleSided: true
-        )
-        let ground = ModelEntity(mesh: mesh, materials: [grassMat])
+        let groundMaterial: PhysicallyBasedMaterial
+        switch scenery {
+        case .street:
+            groundMaterial = RaceTextureLibrary.pbr(
+                color: UIColor(white: 0.71, alpha: 1), texture: RaceTextureLibrary.asphalt(), roughness: 0.96
+            )
+        case .dry:
+            groundMaterial = RaceTextureLibrary.pbr(
+                color: UIColor(red: 0.95, green: 0.87, blue: 0.74, alpha: 1),
+                texture: RaceTextureLibrary.gravel(), roughness: 0.96
+            )
+        case .park, .permanent:
+            groundMaterial = RaceTextureLibrary.pbr(
+                color: UIColor(red: 0.82, green: 1.0, blue: 0.76, alpha: 1.0),
+                texture: RaceTextureLibrary.grass(),
+                roughness: 0.90
+            )
+        }
+        let ground = ModelEntity(mesh: mesh, materials: [groundMaterial])
         ground.position = SIMD3<Float>(spline.boundsCenter.x, 0, spline.boundsCenter.z)
         root.addChild(ground)
     }
 
     // MARK: - Ribbon & Wall Mesh Generators
+
+    private static func appendQuad(
+        to triangles: inout [UInt32],
+        base: UInt32,
+        vertices: [SIMD3<Float>],
+        facing direction: SIMD3<Float>
+    ) {
+        let p0 = vertices[Int(base)]
+        let p1 = vertices[Int(base) + 1]
+        let p2 = vertices[Int(base) + 2]
+        if simd_dot(simd_cross(p1 - p0, p2 - p0), direction) >= 0 {
+            triangles.append(contentsOf: [base, base + 1, base + 2, base + 1, base + 3, base + 2])
+        } else {
+            triangles.append(contentsOf: [base, base + 2, base + 1, base + 1, base + 2, base + 3])
+        }
+    }
 
     private static func generateRibbonMesh(
         spline: TrackSpline,
@@ -573,9 +678,11 @@ enum TryOn3DTrackBuilder {
         closed: Bool,
         rangeIndices: [Int]? = nil,
         pitLane: Bool = false,
-        metersPerRepeat: Float = 10.0
+        metersPerRepeat: Float = 10.0,
+        segmentFilter: ((Int) -> Bool)? = nil
     ) -> MeshResource? {
         let count = spline.samples.count
+        guard count > 1 else { return nil }
         var indices = rangeIndices ?? Array(0..<count)
         guard indices.count >= 2 else { return nil }
 
@@ -595,6 +702,9 @@ enum TryOn3DTrackBuilder {
 
         var accumDist: Float = 0
         var prevCenter: SIMD3<Float>?
+        let repeatLength = max(0.5, metersPerRepeat)
+        let acrossRepeats = (outerOffset - innerOffset) / repeatLength
+        let upwardWinding = simd_cross(spline.samples[0].tangent, spline.samples[0].right).y >= 0
 
         for idx in indices {
             let s = spline.samples[idx % count]
@@ -607,26 +717,32 @@ enum TryOn3DTrackBuilder {
 
             let pInner = s.position + s.right * (centerOffset + innerOffset) + SIMD3<Float>(0, y, 0)
             let pOuter = s.position + s.right * (centerOffset + outerOffset) + SIMD3<Float>(0, y, 0)
-            let vCoord = accumDist / max(0.5, metersPerRepeat)
+            let vCoord = accumDist / repeatLength
+            let normal = simd_normalize(simd_cross(s.tangent, s.right)) * (upwardWinding ? 1 : -1)
 
             positions.append(pInner)
             positions.append(pOuter)
-            normals.append(SIMD3<Float>(0, 1, 0))
-            normals.append(SIMD3<Float>(0, 1, 0))
+            normals.append(normal)
+            normals.append(normal)
             uvs.append(SIMD2<Float>(0, vCoord))
-            uvs.append(SIMD2<Float>(1, vCoord))
+            uvs.append(SIMD2<Float>(acrossRepeats, vCoord))
         }
 
         for i in 0..<(indices.count - 1) {
+            if let segmentFilter, !segmentFilter(indices[i] % count) { continue }
             let i0 = UInt32(i * 2)
             let i1 = UInt32(i * 2 + 1)
             let i2 = UInt32((i + 1) * 2)
             let i3 = UInt32((i + 1) * 2 + 1)
 
-            triangles.append(contentsOf: [i0, i2, i1])
-            triangles.append(contentsOf: [i1, i2, i3])
+            if upwardWinding {
+                triangles.append(contentsOf: [i0, i2, i1, i1, i2, i3])
+            } else {
+                triangles.append(contentsOf: [i0, i1, i2, i1, i3, i2])
+            }
         }
 
+        guard !triangles.isEmpty else { return nil }
         var descriptor = MeshDescriptor(name: "TrackRibbon")
         descriptor.positions = MeshBuffer(positions)
         descriptor.normals = MeshBuffer(normals)
@@ -707,15 +823,20 @@ enum TryOn3DTrackBuilder {
                 SIMD2<Float>(vCoord, 0),
                 SIMD2<Float>(vNext, 0)
             ])
-            triangles.append(contentsOf: [b0, b0 + 1, b0 + 2, b0 + 1, b0 + 3, b0 + 2])
+            appendQuad(to: &triangles, base: b0, vertices: positions, facing: faceNorm)
 
             // Top cap
+            guard thickness > 0 else {
+                vCoord = vNext
+                continue
+            }
             let b1 = UInt32(positions.count)
             positions.append(pA + SIMD3<Float>(0, baseY + height, 0))
             positions.append(pB + SIMD3<Float>(0, baseY + height, 0))
             positions.append(pAOut + SIMD3<Float>(0, baseY + height, 0))
             positions.append(pBOut + SIMD3<Float>(0, baseY + height, 0))
-            let up = SIMD3<Float>(0, 1, 0)
+            let surface = simd_normalize(simd_cross(sA.tangent, sA.right))
+            let up = surface.y >= 0 ? surface : -surface
             normals.append(contentsOf: [up, up, up, up])
             uvs.append(contentsOf: [
                 SIMD2<Float>(vCoord, 0),
@@ -723,8 +844,7 @@ enum TryOn3DTrackBuilder {
                 SIMD2<Float>(vCoord, 0.25),
                 SIMD2<Float>(vNext, 0.25)
             ])
-            triangles.append(contentsOf: [b1, b1 + 1, b1 + 2, b1 + 1, b1 + 3, b1 + 2])
-
+            appendQuad(to: &triangles, base: b1, vertices: positions, facing: up)
             vCoord = vNext
         }
 
@@ -757,6 +877,8 @@ enum TryOn3DTrackBuilder {
             let sA = spline.samples[i]
             let sB = spline.samples[(i + 1) % count]
             guard sA.curvature > 0.28 || sB.curvature > 0.28 else { continue }
+            let surface = simd_normalize(simd_cross(sA.tangent, sA.right))
+            let up = surface.y >= 0 ? surface : -surface
 
             let bandIndex = Int((Float(i) * segDist) / 1.6)
             let isRed = bandIndex % 2 == 0
@@ -773,13 +895,13 @@ enum TryOn3DTrackBuilder {
                 if isRed {
                     let base = UInt32(redPos.count)
                     redPos.append(contentsOf: [p0, p1, p2, p3])
-                    redNorm.append(contentsOf: Array(repeating: SIMD3<Float>(0, 1, 0), count: 4))
-                    redTris.append(contentsOf: [base, base + 2, base + 1, base + 1, base + 2, base + 3])
+                    redNorm.append(contentsOf: [up, up, up, up])
+                    appendQuad(to: &redTris, base: base, vertices: redPos, facing: up)
                 } else {
                     let base = UInt32(whitePos.count)
                     whitePos.append(contentsOf: [p0, p1, p2, p3])
-                    whiteNorm.append(contentsOf: Array(repeating: SIMD3<Float>(0, 1, 0), count: 4))
-                    whiteTris.append(contentsOf: [base, base + 2, base + 1, base + 1, base + 2, base + 3])
+                    whiteNorm.append(contentsOf: [up, up, up, up])
+                    appendQuad(to: &whiteTris, base: base, vertices: whitePos, facing: up)
                 }
             }
         }
@@ -854,7 +976,7 @@ enum TryOn3DTrackBuilder {
                 SIMD2<Float>(0, v1),
                 SIMD2<Float>(1, v1)
             ])
-            triangles.append(contentsOf: [base, base + 2, base + 1, base + 1, base + 2, base + 3])
+            appendQuad(to: &triangles, base: base, vertices: positions, facing: SIMD3<Float>(0, 1, 0))
         }
 
         guard !triangles.isEmpty else { return }
@@ -924,6 +1046,27 @@ enum TryOn3DTrackBuilder {
             )
             root.addChild(ModelEntity(mesh: tyreWallMesh, materials: [tyreWallMat]))
         }
+    }
+
+    private static func addCatchFence(to root: Entity, spline: TrackSpline) {
+        guard let mask = RaceTextureLibrary.fenceMask(),
+              let mesh = generateWallMesh(
+                spline: spline,
+                lateral: { _ in spline.trackWidth * 0.845 },
+                height: 1.85,
+                baseY: 0.93,
+                thickness: 0,
+                metersPerRepeat: 3.0,
+                filter: { $0.s > 0.13 && $0.s < 0.85 }
+              ) else { return }
+        var material = RaceTextureLibrary.pbr(
+            color: UIColor(white: 0.36, alpha: 1), roughness: 0.82, doubleSided: true
+        )
+        material.blending = .transparent(opacity: .init(texture: RaceTextureLibrary.opacityMap(mask)))
+        material.opacityThreshold = 0.40
+        let fence = ModelEntity(mesh: mesh, materials: [material])
+        fence.name = "Catch fence"
+        root.addChild(fence)
     }
 
     // MARK: - 3D Overpass Bridge Deck & Support Pillars (Figure-8 Circuits like Suzuka)
@@ -1026,11 +1169,8 @@ enum TryOn3DTrackBuilder {
             pitLane: true,
             metersPerRepeat: 8.0
         ) {
-            let pitMat = RaceTextureLibrary.pbr(
-                color: UIColor(red: 0.88, green: 0.90, blue: 0.95, alpha: 1.0),
-                texture: RaceTextureLibrary.asphalt(),
-                roughness: 0.74,
-                doubleSided: true
+            let pitMat = RaceTextureLibrary.roadMaterial(
+                tint: UIColor(red: 0.88, green: 0.90, blue: 0.95, alpha: 1.0)
             )
             root.addChild(ModelEntity(mesh: pitMesh, materials: [pitMat]))
         }
@@ -1100,6 +1240,8 @@ enum TryOn3DTrackBuilder {
         let roofMesh = MeshResource.generateBox(width: 4.9, height: 0.24, depth: 6.6)
         let doorMesh = MeshResource.generatePlane(width: 4.2, height: 2.2)
 
+        var bays: [Transform] = []
+        var roofs: [Transform] = []
         let garageFractions: [Float] = [0.91, 0.935, 0.96, 0.985, 0.01, 0.035]
         for (idx, frac) in garageFractions.enumerated() {
             let s = spline.sample(at: frac)
@@ -1107,15 +1249,9 @@ enum TryOn3DTrackBuilder {
             let rot = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
             let centerPos = s.position + s.right * (spline.pitOffset + 5.2)
 
-            let bay = ModelEntity(mesh: bayMesh, materials: [garageBodyMat])
-            bay.position = centerPos + SIMD3<Float>(0, 1.45, 0)
-            bay.orientation = rot
-            root.addChild(bay)
-
-            let roof = ModelEntity(mesh: roofMesh, materials: [roofLipMat])
-            roof.position = centerPos + SIMD3<Float>(0, 3.02, 0) - s.right * 0.2
-            roof.orientation = rot
-            root.addChild(roof)
+            bays.append(Transform(rotation: rot, translation: centerPos + SIMD3<Float>(0, 1.45, 0)))
+            let roofPosition = centerPos + SIMD3<Float>(0, 3.02, 0) - s.right * 0.2
+            roofs.append(Transform(rotation: rot, translation: roofPosition))
 
             let doorColor = teamDoorColors[idx % teamDoorColors.count]
             let doorMat = RaceTextureLibrary.pbr(
@@ -1132,6 +1268,77 @@ enum TryOn3DTrackBuilder {
             door.orientation = rot * simd_quatf(angle: -.pi * 0.5, axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: .pi * 0.5, axis: SIMD3<Float>(1, 0, 0))
             root.addChild(door)
         }
+        addRepeatedMesh(bayMesh, material: garageBodyMat, placements: bays, to: root)
+        addRepeatedMesh(roofMesh, material: roofLipMat, placements: roofs, to: root)
+    }
+
+    /// Bake repeated opaque geometry into one draw per material and local group.
+    /// Keep the native primitive's vertices, face normals and per-face texture coordinates.
+    private static func addRepeatedMesh(
+        _ source: MeshResource, material: any RealityKit.Material, placements: [Transform], to parent: Entity
+    ) {
+        guard !placements.isEmpty else { return }
+
+        if placements.count > 1, let merged = batchMesh(source, placements: placements) {
+            parent.addChild(ModelEntity(mesh: merged, materials: [material]))
+        } else {
+            for placement in placements {
+                let entity = ModelEntity(mesh: source, materials: [material])
+                entity.transform = placement
+                parent.addChild(entity)
+            }
+        }
+    }
+
+    private static func batchMesh(_ source: MeshResource, placements: [Transform]) -> MeshResource? {
+        let contents = source.contents
+        // The primitives we batch use one identity instance and one material part.
+        // Fall back to ordinary entities if RealityKit returns a different layout.
+        guard contents.instances.count == 1, let instance = contents.instances.first,
+              contents.models.count == 1, let model = contents.models.first,
+              model.id == instance.model, model.parts.count == 1, let part = model.parts.first,
+              part.materialIndex == 0 else { return nil }
+        let matrix = instance.transform
+        let identity = matrix_identity_float4x4
+        guard matrix.columns.0 == identity.columns.0, matrix.columns.1 == identity.columns.1,
+              matrix.columns.2 == identity.columns.2, matrix.columns.3 == identity.columns.3 else { return nil }
+
+        let sourcePositions = part.positions.elements
+        guard let sourceNormals = part.normals?.elements,
+              let sourceUVs = part.textureCoordinates?.elements,
+              let sourceIndices = part.triangleIndices?.elements,
+              sourceNormals.count == sourcePositions.count, sourceUVs.count == sourcePositions.count,
+              !sourceIndices.isEmpty, placements.allSatisfy({ $0.scale == SIMD3<Float>(repeating: 1) }) else {
+            return nil
+        }
+
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var uvs: [SIMD2<Float>] = []
+        var indices: [UInt32] = []
+        positions.reserveCapacity(sourcePositions.count * placements.count)
+        normals.reserveCapacity(sourceNormals.count * placements.count)
+        uvs.reserveCapacity(sourceUVs.count * placements.count)
+        indices.reserveCapacity(sourceIndices.count * placements.count)
+
+        for placement in placements {
+            let baseIndex = UInt32(positions.count)
+            for position in sourcePositions {
+                positions.append(placement.rotation.act(position) + placement.translation)
+            }
+            for normal in sourceNormals {
+                normals.append(placement.rotation.act(normal))
+            }
+            uvs.append(contentsOf: sourceUVs)
+            for index in sourceIndices { indices.append(baseIndex + index) }
+        }
+
+        var descriptor = MeshDescriptor(name: "Repeated trackside geometry")
+        descriptor.positions = MeshBuffer(positions)
+        descriptor.normals = MeshBuffer(normals)
+        descriptor.textureCoordinates = MeshBuffer(uvs)
+        descriptor.primitives = .triangles(indices)
+        return try? MeshResource.generate(from: [descriptor])
     }
 
     // MARK: - Start / Finish Gantry
@@ -1147,17 +1354,23 @@ enum TryOn3DTrackBuilder {
         let blackMat = UnlitMaterial(color: UIColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1.0))
         let tileMesh = MeshResource.generateBox(width: tileW, height: 0.035, depth: 0.75)
 
+        var whiteTiles: [Transform] = []
+        var blackTiles: [Transform] = []
         for row in 0..<2 {
             for col in 0..<8 {
-                let isWhite = (row + col) % 2 == 0
-                let tile = ModelEntity(mesh: tileMesh, materials: [isWhite ? whiteMat : blackMat])
                 let lateral = -spline.trackWidth * 0.5 + tileW * (Float(col) + 0.5)
                 let fore = (Float(row) - 0.5) * 0.78
-                tile.position = s0.position + s0.right * lateral + s0.tangent * fore + SIMD3<Float>(0, 0.025, 0)
-                tile.orientation = rot
-                root.addChild(tile)
+                let position = s0.position + s0.right * lateral + s0.tangent * fore + SIMD3<Float>(0, 0.025, 0)
+                let placement = Transform(rotation: rot, translation: position)
+                if (row + col).isMultiple(of: 2) {
+                    whiteTiles.append(placement)
+                } else {
+                    blackTiles.append(placement)
+                }
             }
         }
+        addRepeatedMesh(tileMesh, material: whiteMat, placements: whiteTiles, to: root)
+        addRepeatedMesh(tileMesh, material: blackMat, placements: blackTiles, to: root)
 
         // Gantry pillars & crossbar
         let gantryMat = RaceTextureLibrary.pbr(
@@ -1271,23 +1484,22 @@ enum TryOn3DTrackBuilder {
             guard let side = chosenSide else { continue }
             let baseCenter = s.position + s.right * (side * spline.trackWidth * 1.85)
 
-            // 4 stepped crowd tiers climbing away from the track
+            // Keep each stand within its own small culling bounds.
+            var tiers: [Transform] = []
             for tier in 0..<4 {
-                let tierEntity = ModelEntity(mesh: tierMesh, materials: [crowdMat])
                 let stepOut = Float(tier) * 1.25
                 let stepUp = Float(tier) * 0.78 + 0.45
-                tierEntity.position = baseCenter + s.right * (side * stepOut) + SIMD3<Float>(0, stepUp, 0)
-                tierEntity.orientation = rot
-                root.addChild(tierEntity)
+                let position = baseCenter + s.right * (side * stepOut) + SIMD3<Float>(0, stepUp, 0)
+                tiers.append(Transform(rotation: rot, translation: position))
             }
+            addRepeatedMesh(tierMesh, material: crowdMat, placements: tiers, to: root)
 
-            // 3 support pillars at rear
+            var pillars: [Transform] = []
             for zOff in [-8.5 as Float, 0.0 as Float, 8.5 as Float] {
-                let pillar = ModelEntity(mesh: pillarMesh, materials: [concreteMat])
-                pillar.position = baseCenter + s.right * (side * 4.3) + s.tangent * zOff + SIMD3<Float>(0, 2.6, 0)
-                pillar.orientation = rot
-                root.addChild(pillar)
+                let position = baseCenter + s.right * (side * 4.3) + s.tangent * zOff + SIMD3<Float>(0, 2.6, 0)
+                pillars.append(Transform(rotation: rot, translation: position))
             }
+            addRepeatedMesh(pillarMesh, material: concreteMat, placements: pillars, to: root)
 
             // Cantilever roof & E10600 fascia
             let roof = ModelEntity(mesh: roofMesh, materials: [roofMat])
@@ -1361,29 +1573,60 @@ enum TryOn3DTrackBuilder {
         }
     }
 
+    private static func addBrakingBoards(to root: Entity, spline: TrackSpline) {
+        let boardMesh = MeshResource.generateBox(width: 1.12, height: 0.65, depth: 0.08)
+        let postMesh = MeshResource.generateBox(width: 0.085, height: 1.25, depth: 0.085)
+        let sign = RaceTextureLibrary.pbr(
+            texture: RaceTextureLibrary.sponsor(text: "///", bg: .white, fg: .black),
+            repeatUV: false, roughness: 0.83
+        )
+        let metal = RaceTextureLibrary.pbr(color: UIColor(white: 0.46, alpha: 1), roughness: 0.79)
+        var lastProgress: Float = 0
+        var placed = 0
+        for sample in spline.samples where sample.s > 0.14 && sample.s < 0.84 {
+            guard placed < 10 else { break }
+            let ahead = spline.sample(at: sample.s + 12 / spline.totalLength)
+            guard sample.curvature < 0.24, ahead.curvature > 0.39,
+                  (sample.s - lastProgress) * spline.totalLength > 30 else { continue }
+            let center = sample.position + sample.right * (spline.trackWidth * 0.76)
+            guard spline.isFootprintClear(center: center, right: sample.right, forward: sample.tangent,
+                                          halfWidth: 0.65, halfDepth: 0.20,
+                                          minClearance: spline.trackWidth * 0.63) else { continue }
+            let post = ModelEntity(mesh: postMesh, materials: [metal])
+            post.position = center + SIMD3<Float>(0, 0.625, 0)
+            let board = ModelEntity(mesh: boardMesh, materials: [sign])
+            board.position = center + SIMD3<Float>(0, 1.4, 0)
+            board.orientation = simd_quatf(angle: atan2(sample.tangent.x, sample.tangent.z),
+                                           axis: SIMD3<Float>(0, 1, 0))
+            root.addChild(post)
+            root.addChild(board)
+            placed += 1
+            lastProgress = sample.s
+        }
+    }
+
     // MARK: - Trees & Floodlights
 
-    private static func addTrees(to root: Entity, circuit: CircuitData, spline: TrackSpline) {
+    private static func addTrees(to root: Entity, circuit: CircuitData, spline: TrackSpline, scenery: Scenery) {
         let seed = circuit.id.unicodeScalars.reduce(UInt64(1337)) { $0 &* 31 &+ UInt64($1.value) }
         var rng = SeededGenerator(seed: seed)
 
-        let trunkMesh = MeshResource.generateCylinder(height: 1.8, radius: 0.24)
-        let coneLowMesh = MeshResource.generateCone(height: 3.2, radius: 1.45)
-        let coneTopMesh = MeshResource.generateCone(height: 2.5, radius: 1.10)
-
+        // Batch by spatial cell and material, leaving distant cells independently cullable.
+        var trees: [SIMD2<Int>: Grove] = [:]
         let trunkMat = RaceTextureLibrary.pbr(color: UIColor(red: 0.24, green: 0.16, blue: 0.10, alpha: 1.0), roughness: 0.92)
         let foliageMat = RaceTextureLibrary.pbr(color: UIColor(red: 0.06, green: 0.25, blue: 0.11, alpha: 1.0), roughness: 0.88)
+        let warmFoliageMat = RaceTextureLibrary.pbr(color: UIColor(red: 0.18, green: 0.29, blue: 0.105, alpha: 1), roughness: 0.95)
 
         let minClearance: Float = 15.5
         var placed = 0
         var attempts = 0
 
-        while placed < 50 && attempts < 450 {
+        while placed < scenery.treeCount && attempts < 300 {
             attempts += 1
             let sampleIdx = Int.random(in: 0..<spline.samples.count, using: &rng)
             let s = spline.samples[sampleIdx]
             let side: Float = Bool.random(using: &rng) ? 1.0 : -1.0
-            let dist = Float.random(in: 25.0...70.0, using: &rng)
+            let dist = Float.random(in: 20.0...64.0, using: &rng)
             let candidate = s.position + s.right * (side * dist)
 
             // Reject if within 15.5 m of ANY track or pit-lane sample
@@ -1391,76 +1634,242 @@ enum TryOn3DTrackBuilder {
                 continue
             }
 
-            let scale = Float.random(in: 0.85...1.35, using: &rng)
-            let cluster = Entity()
-            cluster.position = candidate
-            cluster.scale = SIMD3<Float>(repeating: scale)
-
-            let trunk = ModelEntity(mesh: trunkMesh, materials: [trunkMat])
-            trunk.position = SIMD3<Float>(0, 0.9, 0)
-            let lowCone = ModelEntity(mesh: coneLowMesh, materials: [foliageMat])
-            lowCone.position = SIMD3<Float>(0, 2.8, 0)
-            let topCone = ModelEntity(mesh: coneTopMesh, materials: [foliageMat])
-            topCone.position = SIMD3<Float>(0, 4.3, 0)
-
-            cluster.addChild(trunk)
-            cluster.addChild(lowCone)
-            cluster.addChild(topCone)
-            root.addChild(cluster)
+            let scale = Float.random(in: 0.87...1.7, using: &rng)
+            let cell = SIMD2(Int(floor(candidate.x / 120)), Int(floor(candidate.z / 120)))
+            let base = SIMD3<Float>(candidate.x, -0.05, candidate.z)
+            let phase = Float.random(in: 0...(2 * .pi), using: &rng)
+            let broad = scenery == .park || (scenery == .permanent && placed % 3 != 0)
+            trees[cell, default: Grove()].add(base: base, scale: scale, phase: phase, broad: broad)
             placed += 1
+        }
+        for grove in trees.values {
+            grove.trunks.install(on: root, material: trunkMat)
+            grove.leaves.install(on: root, material: foliageMat)
+            grove.tips.install(on: root, material: warmFoliageMat)
         }
     }
 
-    private static func addFloodlights(to root: Entity, spline: TrackSpline, style: RaceEnvironmentStyle) -> [PointLight] {
-        let towerMat = RaceTextureLibrary.pbr(
-            color: UIColor(red: 0.42, green: 0.45, blue: 0.52, alpha: 1.0),
-            roughness: 0.35,
-            metallic: 0.75
-        )
-        let poleMesh = MeshResource.generateCylinder(height: 10.0, radius: 0.22)
-        let lampMesh = MeshResource.generateBox(width: 1.7, height: 0.75, depth: 0.4)
-        let lampColor: UIColor = style == .night
-            ? UIColor(red: 1.0, green: 0.98, blue: 0.92, alpha: 1.0)
-            : UIColor(white: 0.92, alpha: 1.0)
-        let lampMat = UnlitMaterial(color: lampColor)
+    private struct Grove {
+        var trunks = TreeMesh()
+        var leaves = TreeMesh()
+        var tips = TreeMesh()
 
-        var pointLights: [PointLight] = []
-        let minPoleClear = spline.trackWidth * 0.78
-        let fracs: [Float] = [0.02, 0.18, 0.35, 0.52, 0.69, 0.86]
-        for (idx, frac) in fracs.enumerated() {
-            let s = spline.sample(at: frac)
-            var poleBase: SIMD3<Float>? = nil
-            for side in [1.0 as Float, -1.0 as Float] {
-                let candidate = s.position + s.right * (side * spline.trackWidth * 1.55)
-                if spline.isPointClearOfTrack(candidate, minDistance: minPoleClear) {
-                    poleBase = candidate
-                    break
+        mutating func add(base: SIMD3<Float>, scale: Float, phase: Float, broad: Bool) {
+            trunks.append(base: base, scale: scale, phase: phase, kind: 0)
+            leaves.append(base: base, scale: scale, phase: phase, kind: broad ? 1 : 2)
+            tips.append(base: base, scale: scale, phase: phase, kind: broad ? 3 : 4)
+        }
+    }
+
+    private struct TreeMesh {
+        var points: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var triangles: [UInt32] = []
+
+        mutating func append(base: SIMD3<Float>, scale: Float, phase: Float, kind: Int) {
+            let trunk = kind == 0
+            let broad = kind == 1 || kind == 3
+            let upper = kind >= 3
+            let slices = trunk ? 7 : 14
+            let rings = trunk ? 1 : 7
+            let first = UInt32(points.count)
+            let spread: Float = broad ? 1.75 : 1.28
+            let height: Float = upper ? 4.1 : 2.85
+            let shift: Float = upper ? (broad ? 0.53 : 0.12) : 0
+            for ring in 0...rings {
+                let t = Float(ring) / Float(rings)
+                let polar = t * Float.pi
+                for slice in 0..<slices {
+                    let angle = Float(slice) * 2 * Float.pi / Float(slices)
+                    let radial = SIMD3<Float>(cos(angle), 0, sin(angle))
+                    var point: SIMD3<Float>
+                    var normal: SIMD3<Float>
+                    if trunk {
+                        point = radial * (0.13 + t * 0.09)
+                        point.y = (1 - t) * 2.65
+                        normal = radial
+                    } else {
+                        let ripple = sin(5 * angle + phase + 4 * polar) * 0.15 + cos(3 * angle - phase) * 0.12
+                        let taper: Float = broad ? 1 : 0.5 + t
+                        let radius = spread * (upper ? 0.72 : 1) * taper * sin(polar)
+                        point = radial * (radius * (1 + ripple))
+                        point.x += shift * cos(phase)
+                        point.z += shift * sin(phase)
+                        point.y = height + cos(polar) * (upper ? 1.22 : 1.56) + ripple * sin(polar)
+                        normal = radial * sin(polar)
+                        normal.y = cos(polar)
+                    }
+                    points.append(base + point * scale)
+                    normals.append(normal)
+                    guard ring < rings else { continue }
+                    let a = first + UInt32(ring * slices + slice)
+                    let b = first + UInt32(ring * slices + (slice + 1) % slices)
+                    let stride = UInt32(slices)
+                    if trunk || ring > 0 { triangles.append(contentsOf: [a, b, a + stride]) }
+                    if trunk || ring < rings - 1 { triangles.append(contentsOf: [b, b + stride, a + stride]) }
                 }
             }
-            guard let base = poleBase else { continue }
+        }
 
-            let pole = ModelEntity(mesh: poleMesh, materials: [towerMat])
-            pole.position = base + SIMD3<Float>(0, 5.0, 0)
-            root.addChild(pole)
+        func install(on root: Entity, material: PhysicallyBasedMaterial) {
+            var descriptor = MeshDescriptor(name: "Trackside grove")
+            descriptor.positions = MeshBuffer(points)
+            descriptor.normals = MeshBuffer(normals)
+            descriptor.primitives = .triangles(triangles)
+            guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return }
+            root.addChild(ModelEntity(mesh: mesh, materials: [material]))
+        }
+    }
 
-            let lamp = ModelEntity(mesh: lampMesh, materials: [lampMat])
-            lamp.position = pole.position + SIMD3<Float>(0, 5.1, 0)
-            lamp.look(at: s.position, from: lamp.position, relativeTo: nil)
-            root.addChild(lamp)
+    private static func addStreetBackdrop(to root: Entity, circuit: CircuitData, spline: TrackSpline) {
+        let seed = circuit.id.unicodeScalars.reduce(UInt64(951)) { $0 &* 31 &+ UInt64($1.value) }
+        var rng = SeededGenerator(seed: seed)
+        let buildingMesh = MeshResource.generateBox(size: 1)
+        let colors = [
+            UIColor(red: 0.36, green: 0.38, blue: 0.39, alpha: 1),
+            UIColor(red: 0.49, green: 0.45, blue: 0.39, alpha: 1),
+            UIColor(red: 0.25, green: 0.29, blue: 0.33, alpha: 1)
+        ]
+        let materials = colors.map { RaceTextureLibrary.pbr(color: $0, roughness: 0.86) }
+        var centers: [SIMD3<Float>] = []
+        for attempt in 0..<36 {
+            guard centers.count < 14 else { break }
+            let sample = spline.sample(at: Float(attempt) / 36)
+            let width = Float.random(in: 5...12, using: &rng)
+            let height = Float.random(in: 6...18, using: &rng)
+            let depth = Float.random(in: 5...12, using: &rng)
+            let point = sample.position + sample.right * Float.random(in: 31...58, using: &rng)
+            let center = SIMD3<Float>(point.x, -0.05, point.z)
+            guard centers.allSatisfy({ simd_distance_squared(center, $0) > 14 * 14 }),
+                  spline.isFootprintClear(center: center, right: sample.right, forward: sample.tangent,
+                                          halfWidth: width * 0.5, halfDepth: depth * 0.5,
+                                          minClearance: spline.trackWidth * 1.6) else { continue }
+            let tower = ModelEntity(mesh: buildingMesh, materials: [materials[attempt % materials.count]])
+            tower.position = center + SIMD3<Float>(0, height * 0.5, 0)
+            tower.scale = SIMD3<Float>(width, height, depth)
+            tower.orientation = simd_quatf(angle: atan2(sample.tangent.x, sample.tangent.z),
+                                           axis: SIMD3<Float>(0, 1, 0))
+            root.addChild(tower)
+            centers.append(center)
+        }
+    }
 
-            // Keep dynamic PointLights lean (3 strategic towers) to stay 60 FPS on mobile GPUs
-            if idx == 0 || idx == 2 || idx == 5 {
-                let pointLight = PointLight()
-                pointLight.light.color = UIColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1.0)
-                pointLight.light.attenuationRadius = 58.0
-                pointLight.light.intensity = style == .night ? 54000 : (style == .dusk ? 25000 : 0)
-                pointLight.isEnabled = (style == .night || style == .dusk)
-                pointLight.position = lamp.position - SIMD3<Float>(0, 0.6, 0)
-                root.addChild(pointLight)
-                pointLights.append(pointLight)
+    @MainActor
+    final class FloodlightRig {
+        let fixtures = Entity()
+        var anchors: [SIMD3<Float>] = []
+        var lights: [PointLight] = []
+        private var lastFocus: SIMD3<Float>?
+
+        func setNight(_ enabled: Bool) {
+            fixtures.isEnabled = enabled
+            lastFocus = nil
+            for light in lights { light.isEnabled = false }
+        }
+
+        func update(near focus: SIMD3<Float>) {
+            guard fixtures.isEnabled else { return }
+            if let lastFocus, simd_distance_squared(lastFocus, focus) < 9 { return }
+            lastFocus = focus
+            // Fixed-size nearest-three selection, no sorted array per refresh.
+            var best = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+            var indices = SIMD3<Int>(repeating: -1)
+            for (index, anchor) in anchors.enumerated() {
+                let distance = simd_distance_squared(anchor, focus)
+                guard distance < best.z else { continue }
+                if distance < best.y {
+                    best.z = best.y
+                    indices.z = indices.y
+                    if distance < best.x {
+                        best.y = best.x
+                        indices.y = indices.x
+                        best.x = distance
+                        indices.x = index
+                    } else {
+                        best.y = distance
+                        indices.y = index
+                    }
+                } else {
+                    best.z = distance
+                    indices.z = index
+                }
+            }
+            for (slot, light) in lights.prefix(3).enumerated() {
+                guard indices[slot] >= 0 else { continue }
+                let anchor = anchors[indices[slot]]
+                if light.position != anchor { light.position = anchor }
+                if !light.isEnabled { light.isEnabled = true }
             }
         }
-        return pointLights
+    }
+
+    private static func addFloodlights(to root: Entity, spline: TrackSpline, style: RaceEnvironmentStyle) -> FloodlightRig {
+        let rig = FloodlightRig()
+        root.addChild(rig.fixtures)
+        let towerMat = RaceTextureLibrary.pbr(
+            color: UIColor(red: 0.42, green: 0.45, blue: 0.52, alpha: 1),
+            roughness: 0.35, metallic: 0.75
+        )
+        let poleMesh = MeshResource.generateCylinder(height: 10, radius: 0.22)
+        let lampMesh = MeshResource.generateBox(width: 1.7, height: 0.75, depth: 0.4)
+        let lampMat = UnlitMaterial(color: UIColor(white: 0.92, alpha: 1))
+        let glow = RaceTextureLibrary.glow(color: .white, width: 4.8, height: 2.8)
+        let count = min(48, max(12, Int((spline.totalLength / 32).rounded())))
+        let original: [Float] = [0.02, 0.18, 0.35, 0.52, 0.69, 0.86]
+        let extra = (0..<count).map { Float($0) / Float(count) }.filter { t in
+            !original.contains { min(abs(t - $0), 1 - abs(t - $0)) * spline.totalLength < 16 }
+        }
+        struct TowerGroup {
+            var poles: [Transform] = []
+            var lamps: [Transform] = []
+        }
+        var daytime: [SIMD2<Int>: TowerGroup] = [:]
+        var nighttime: [SIMD2<Int>: TowerGroup] = [:]
+        // Reuse a temporary entity to compute the existing look-at rotation.
+        let aiming = Entity()
+        for (index, fraction) in (original + extra).enumerated() {
+            let sample = spline.sample(at: fraction)
+            let offset = sample.right * (spline.trackWidth * 1.55)
+            let candidates = [sample.position + offset, sample.position - offset]
+            guard let base = candidates.first(where: {
+                spline.isPointClearOfTrack($0, minDistance: spline.trackWidth * 0.78)
+            }) else { continue }
+            let cell = SIMD2(Int(floor(base.x / 72)), Int(floor(base.z / 72)))
+            let pole = Transform(translation: base + SIMD3<Float>(0, 5, 0))
+            let position = base + SIMD3<Float>(0, 10.1, 0)
+            aiming.look(at: sample.position, from: position, relativeTo: nil)
+            if index < original.count {
+                daytime[cell, default: TowerGroup()].poles.append(pole)
+                daytime[cell, default: TowerGroup()].lamps.append(aiming.transform)
+            } else {
+                nighttime[cell, default: TowerGroup()].poles.append(pole)
+                nighttime[cell, default: TowerGroup()].lamps.append(aiming.transform)
+            }
+            if let halo = glow?.clone(recursive: false) {
+                halo.look(at: sample.position, from: position, relativeTo: nil)
+                halo.position += simd_normalize(sample.position - position) * 0.24
+                rig.fixtures.addChild(halo)
+            }
+            rig.anchors.append(position - SIMD3<Float>(0, 0.6, 0))
+        }
+        for group in daytime.values {
+            addRepeatedMesh(poleMesh, material: towerMat, placements: group.poles, to: root)
+            addRepeatedMesh(lampMesh, material: lampMat, placements: group.lamps, to: root)
+        }
+        for group in nighttime.values {
+            addRepeatedMesh(poleMesh, material: towerMat, placements: group.poles, to: rig.fixtures)
+            addRepeatedMesh(lampMesh, material: lampMat, placements: group.lamps, to: rig.fixtures)
+        }
+        for _ in 0..<min(3, rig.anchors.count) {
+            let light = PointLight()
+            light.light.color = UIColor(red: 0.93, green: 0.96, blue: 1, alpha: 1)
+            light.light.attenuationRadius = 42
+            light.light.intensity = 116000
+            rig.fixtures.addChild(light)
+            rig.lights.append(light)
+        }
+        rig.setNight(style == .night)
+        return rig
     }
 
     // MARK: - Pit Crew & Spare Tyres

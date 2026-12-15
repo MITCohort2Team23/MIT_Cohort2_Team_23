@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  ReactionRushView.swift
 //  f1
@@ -9,6 +10,7 @@ import SwiftUI
 
 struct ReactionRushView: View {
     @Bindable var store: TryOnStore
+    @Environment(\.scenePhase) private var scenePhase
 
     private enum Phase {
         case idle
@@ -47,6 +49,16 @@ struct ReactionRushView: View {
         }
         .onDisappear {
             sequenceTask?.cancel()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase != .active else { return }
+            sequenceTask?.cancel()
+            switch phase {
+            case .lightingUp, .waitingForLightsOut, .lightsOut:
+                phase = .idle
+            default:
+                break
+            }
         }
     }
 
@@ -216,6 +228,7 @@ struct ReactionRushView: View {
     // MARK: - Logic
 
     private func handleTap() {
+        guard scenePhase == .active, store.step == .reactionRush else { return }
         switch phase {
         case .idle, .result, .jumpStart:
             startSequence()
@@ -232,8 +245,10 @@ struct ReactionRushView: View {
 
     private func startSequence() {
         sequenceTask?.cancel()
+        phase = .lightingUp(litCount: 0)
         sequenceTask = Task { @MainActor in
             for count in 1...5 {
+                guard !Task.isCancelled else { return }
                 phase = .lightingUp(litCount: count)
                 try? await Task.sleep(for: .milliseconds(650))
                 if Task.isCancelled { return }

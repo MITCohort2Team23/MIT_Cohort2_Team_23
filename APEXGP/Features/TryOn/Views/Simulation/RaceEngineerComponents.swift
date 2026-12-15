@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  RaceEngineerComponents.swift
 //  f1
@@ -16,34 +17,25 @@ struct SimulationModeSwitcher: View {
     let onSelect: (SimulationViewMode) -> Void
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             ForEach(SimulationViewMode.allCases) { mode in
                 let isSelected = mode == selected
-                HButton(feedback: .selection) {
+                Button {
                     onSelect(mode)
                 } label: {
-                    HStack(spacing: compact ? 4 : 5) {
-                        Image(systemName: mode.icon)
-                            .font(.system(size: compact ? 10 : 11, weight: .bold))
-                        Text(mode.rawValue.uppercased())
-                            .font(.system(size: compact ? 9 : 9.5, weight: .black))
-                            .tracking(0.8)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                    .padding(.horizontal, compact ? 9 : 11)
-                    .padding(.vertical, compact ? 6 : 7)
-                    .background(
-                        isSelected ? F1.racingRed : Color.clear,
-                        in: Capsule()
-                    )
+                    Text(mode.rawValue)
+                        .font(TryOnTypography.control(size: 13, relativeTo: .footnote))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .foregroundStyle(isSelected ? RaceChrome.shell : .white)
+                        .padding(.horizontal, compact ? 10 : 14)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(isSelected ? Color.white : RaceChrome.surface, in: RoundedRectangle(cornerRadius: 9))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(3)
-        .background(Capsule().fill(F1.hudCard.opacity(0.92)))
-        .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 1))
     }
 }
 
@@ -337,104 +329,46 @@ struct PedalTelemetryBar: View {
     }
 }
 
-// MARK: - Day / Dusk / Night Lighting Pill
-
-struct LightingTogglePill: View {
-    let style: RaceEnvironmentStyle
-    var compact: Bool = true
-    let onTap: () -> Void
-
-    var body: some View {
-        HButton(feedback: .selection, action: onTap) {
-            HStack(spacing: 4) {
-                Image(systemName: style.icon)
-                    .font(.system(size: compact ? 10 : 11, weight: .bold))
-                Text(style.displayName.uppercased())
-                    .font(.system(size: compact ? 8.5 : 9.5, weight: .black, design: .monospaced))
-                    .tracking(0.7)
-            }
-            .foregroundStyle(style.accentColor)
-            .padding(.horizontal, compact ? 8 : 10)
-            .padding(.vertical, compact ? 6 : 7)
-            .background(Color.black.opacity(0.65), in: Capsule())
-            .overlay(Capsule().stroke(style.accentColor.opacity(0.45), lineWidth: 1))
-        }
-        .buttonStyle(PressStyle())
-    }
-}
-
-// MARK: - Live 3D Camera Monitor Bezel (for Race Engineer Mode)
+// MARK: - Live Engineer Camera
 
 struct LiveCameraMonitorBezel: View {
     let cameraMode: RaceCameraMode
-    let lightingStyle: RaceEnvironmentStyle
     let onSelectCamera: (RaceCameraMode) -> Void
-    let onCycleLighting: () -> Void
+    let onResetCamera: () -> Void
     let onExpandToRace: () -> Void
 
     var body: some View {
-        VStack {
-            HStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(F1.racingRed)
-                        .frame(width: 6, height: 6)
-                        .pulse()
-                    Text("LIVE CAM · \(cameraMode.rawValue.uppercased())")
-                        .font(.system(size: 8.5, weight: .black, design: .monospaced))
-                        .tracking(0.8)
-                        .foregroundStyle(.white)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Color.black.opacity(0.68), in: Capsule())
-
-                Spacer(minLength: 4)
-
-                LightingTogglePill(style: lightingStyle, compact: true, onTap: onCycleLighting)
-
-                HButton(feedback: .selection, action: onExpandToRace) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(Color.black.opacity(0.68), in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1))
-                }
-                .buttonStyle(PressStyle())
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(RaceChrome.red)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text("LIVE")
+                    .font(TryOnTypography.control(size: 10, relativeTo: .caption2))
             }
             .padding(7)
-
-            Spacer()
-
-            HStack(spacing: 4) {
-                ForEach(RaceCameraMode.allCases) { mode in
-                    let active = mode == cameraMode
-                    HButton(feedback: .selection) {
-                        onSelectCamera(mode)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: mode.icon)
-                                .font(.system(size: 8.5, weight: .bold))
-                            Text(mode == .top ? "Top" : mode.rawValue)
-                                .font(.system(size: 8.5, weight: .black, design: .monospaced))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(active ? .white : .white.opacity(0.72))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(active ? F1.racingRed : Color.black.opacity(0.62), in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(active ? 0.25 : 0.12), lineWidth: 0.8))
-                    }
-                    .buttonStyle(PressStyle())
+            .background(RaceChrome.shell.opacity(0.88), in: RoundedRectangle(cornerRadius: 7))
+            .accessibilityLabel("Live camera")
+            .allowsHitTesting(false)
+            Spacer(minLength: 0)
+            HStack(spacing: 5) {
+                RaceCameraMenu(selection: cameraMode, onSelect: onSelectCamera, onReset: onResetCamera)
+                Button(action: onExpandToRace) {
+                    RaceControlLabel(title: "Expand", trailingSymbol: "arrow.up.right")
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expand race camera")
             }
-            .padding(7)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(F1.racingRed.opacity(0.45), lineWidth: 1.2)
-        )
+        .foregroundStyle(.white)
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(alignment: .bottom) {
+            LinearGradient(colors: [RaceChrome.shell.opacity(0.64), .clear],
+                           startPoint: .bottom, endPoint: .top)
+                .frame(height: 60)
+                .allowsHitTesting(false)
+        }
     }
 }

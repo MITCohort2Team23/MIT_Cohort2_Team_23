@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  TryOnModels.swift
 //  f1
@@ -308,19 +309,31 @@ enum TryOnSimPhase: Equatable {
     case finished
 }
 
+enum RacePlayback {
+    static let rates: [Double] = [1, 2, 4]
+
+    static func next(after rate: Double) -> Double {
+        rates.first(where: { $0 > rate }) ?? rates[0]
+    }
+}
+
 // MARK: - Camera Mode
 
 enum RaceCameraMode: String, CaseIterable, Identifiable, Equatable {
     case chase     = "Chase"
+    case farChase  = "Far Chase"
     case onboard   = "Onboard"
     case trackside = "Trackside"
     case top       = "Top View"
 
     var id: String { rawValue }
 
+    var isChaseStyle: Bool { self == .chase || self == .farChase }
+
     var icon: String {
         switch self {
         case .chase:     return "car.rear.fill"
+        case .farChase:  return "car.2.fill"
         case .onboard:   return "camera.fill"
         case .trackside: return "video.fill"
         case .top:       return "map.fill"
@@ -331,7 +344,9 @@ enum RaceCameraMode: String, CaseIterable, Identifiable, Equatable {
 // MARK: - Live Race State
 
 struct RaceState: Equatable {
+    /// The race header follows the leader. Pit-wall decisions follow the player's lap.
     var currentLap: Int
+    var userCurrentLap: Int
     var totalLaps: Int
     var elapsedTime: Double
     var userTotalTime: Double
@@ -361,12 +376,14 @@ struct RaceState: Equatable {
     var statusBanner: String?
     var isPaused: Bool
     var speedMultiplier: Double
+    var hasUserFinished: Bool
     var isFinished: Bool
 
     static func initial(circuit: CircuitData, strategy: RaceStrategy) -> RaceState {
         let botStrategy = circuit.defaultBotStrategy
         return RaceState(
             currentLap: 1,
+            userCurrentLap: 1,
             totalLaps: circuit.totalLaps,
             elapsedTime: 0,
             userTotalTime: 0,
@@ -396,6 +413,7 @@ struct RaceState: Equatable {
             statusBanner: "Lights out! Race underway at \(circuit.grandPrixName)",
             isPaused: false,
             speedMultiplier: 1.0,
+            hasUserFinished: false,
             isFinished: false
         )
     }

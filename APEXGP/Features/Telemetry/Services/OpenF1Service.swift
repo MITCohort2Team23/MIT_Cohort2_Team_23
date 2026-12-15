@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 import Foundation
 
 /// Thread-safe pacer ensuring OpenF1 requests stay safely below the 3 requests/second free-tier limit.

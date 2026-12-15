@@ -1,3 +1,4 @@
+// Created by Ameya Palamwar
 //
 //  TryOnStore.swift
 //  f1
@@ -17,6 +18,11 @@ final class TryOnStore {
     var selectedCircuit: CircuitData { circuitSelection.selectedCircuit }
     private var cachedSplineCircuitID: String
     private var cachedTrackSpline: TrackSpline
+    func retryTrackGeometry() {
+        cachedSplineCircuitID = selectedCircuit.id
+        cachedTrackSpline = TrackSpline.build(for: selectedCircuit)
+    }
+
     var trackSpline: TrackSpline {
         if cachedSplineCircuitID != selectedCircuit.id {
             let built = TrackSpline.build(for: selectedCircuit)
@@ -43,7 +49,7 @@ final class TryOnStore {
             circuit: selectedCircuit,
             strategy: strategy,
             spline: trackSpline,
-            userPitBonusSeconds: userPitBonusSeconds,
+            rewardedStops: rewardedStops,
             paceMode: paceMode
         )
     }
@@ -61,10 +67,10 @@ final class TryOnStore {
     // Active race simulation state
     private var timeline: SimulatedTimeline?
     private var raceClockSeconds: Double = 0
-    private var userPitBonusSeconds: Double = 0
+    private var rewardedStops: Set<Int> = []
     private var acknowledgedPitLaps: Set<Int> = []
-    private var simTask: Task<Void, Never>?
-    private var countdownTask: Task<Void, Never>?
+    @ObservationIgnored private var simTask: Task<Void, Never>?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
 
     private let reactionBestKey = "f1_tryon_reaction_best_ms_v1"
 
@@ -165,7 +171,7 @@ final class TryOnStore {
         cancelCountdown()
         raceResult = nil
         raceClockSeconds = 0
-        userPitBonusSeconds = 0
+        rewardedStops = []
         acknowledgedPitLaps = []
         cameraMode = .chase
         simulationViewMode = .race
@@ -194,19 +200,19 @@ final class TryOnStore {
     }
 
     func beginSimulation() {
-        guard simPhase == .ready else { return }
+        guard step == .raceSimulation, simPhase == .ready, timeline != nil else { return }
         cancelCountdown()
+        // Claim the start synchronously so two taps in a single frame cannot restart the lights.
+        simPhase = .countdown(lit: 1)
         countdownTask = Task { @MainActor [weak self] in
-            guard let self else { return }
             for lit in 1...5 {
-                if Task.isCancelled { return }
-                self.simPhase = .countdown(lit: lit)
                 try? await Task.sleep(for: .milliseconds(700))
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, self?.step == .raceSimulation else { return }
+                if lit < 5 { self?.simPhase = .countdown(lit: lit + 1) }
             }
             let randomHoldMs = Int.random(in: 400...1200)
             try? await Task.sleep(for: .milliseconds(randomHoldMs))
-            if Task.isCancelled { return }
+            guard !Task.isCancelled, let self, self.step == .raceSimulation else { return }
             self.simPhase = .lightsOut
             self.raceState.statusBanner = "LIGHTS OUT! Away we go at \(self.selectedCircuit.grandPrixName)"
             self.startSimulationLoop()
@@ -224,7 +230,7 @@ final class TryOnStore {
         let prevSpeed = raceState.speedMultiplier
         raceResult = nil
         raceClockSeconds = 0
-        userPitBonusSeconds = 0
+        rewardedStops = []
         acknowledgedPitLaps = []
         paceMode = .balanced
 
@@ -242,19 +248,34 @@ final class TryOnStore {
         beginSimulation()
     }
 
+    func suspendSimulation() {
+        guard step == .raceSimulation else { return }
+        if case .countdown = simPhase {
+            cancelCountdown()
+            simPhase = .ready
+        } else if !raceState.isPaused {
+            togglePause()
+        }
+    }
+
     func togglePause() {
-        guard simPhase == .running || simPhase == .lightsOut else { return }
+        guard step == .raceSimulation, simPhase == .running || simPhase == .lightsOut,
+              !raceState.isFinished else { return }
         raceState.isPaused.toggle()
+        if raceState.isPaused {
+            stopSimulationLoop()
+        } else {
+            startSimulationLoop()
+        }
     }
 
     func cycleSpeed() {
-        let next: Double
-        switch raceState.speedMultiplier {
-        case 1.0: next = 2.0
-        case 2.0: next = 4.0
-        default:  next = 1.0
-        }
-        raceState.speedMultiplier = next
+        setSpeed(RacePlayback.next(after: raceState.speedMultiplier))
+    }
+
+    func setSpeed(_ multiplier: Double) {
+        guard RacePlayback.rates.contains(multiplier) else { return }
+        raceState.speedMultiplier = multiplier
     }
 
     func setCameraMode(_ mode: RaceCameraMode) {
@@ -274,83 +295,53 @@ final class TryOnStore {
     }
 
     func setPaceMode(_ mode: PaceMode) {
-        guard paceMode != mode else { return }
+        guard paceMode != mode, !raceState.hasUserFinished else { return }
         paceMode = mode
         respliceUserTimelineFromCurrentLap()
+        // A faster final lap can cross the finish while the playback task is suspended.
+        if raceState.isPaused && raceState.isFinished { skipToFinish() }
     }
 
     /// Pit-wall call: schedule/force a pit stop at the end of the current lap onto `nextCompound`.
-    func callPitThisLap(compound nextCompound: TyreCompound) {
-        guard !raceState.isFinished, !raceState.isPittingUser else { return }
-        let targetLap = min(selectedCircuit.totalLaps - 1, max(1, raceState.currentLap))
-        guard targetLap < selectedCircuit.totalLaps else { return }
-
-        var updated = strategy
-        if let existingIdx = updated.pitLaps.firstIndex(where: { $0 >= targetLap }) {
-            updated.pitLaps[existingIdx] = targetLap
-            let stintIdx = existingIdx + 1
-            if stintIdx < updated.stintCompounds.count {
-                updated.stintCompounds[stintIdx] = nextCompound
-            }
-        } else {
-            updated.pitStopCount += 1
-            updated.pitLaps.append(targetLap)
-            updated.stintCompounds.append(nextCompound)
+    @discardableResult
+    func callPitThisLap(compound nextCompound: TyreCompound) -> Bool {
+        guard (simPhase == .running || simPhase == .lightsOut), timeline != nil, !raceState.isFinished,
+              !raceState.isPittingUser else { return false }
+        let lap = raceState.userCurrentLap
+        guard let updated = strategy.boxingThisLap(lap, onto: nextCompound, totalLaps: selectedCircuit.totalLaps) else {
+            return false
         }
-        updated.pitLaps.sort()
         strategy = updated
-        acknowledgedPitLaps.insert(targetLap)
+        acknowledgedPitLaps.insert(lap)
         respliceUserTimelineFromCurrentLap()
+        return true
     }
 
-    /// Applies one of the live Engineer alternative strategies mid-race.
-    func applyAlternativeStrategy(_ option: AlternativeStrategyOption) {
-        guard !raceState.isFinished else { return }
-        let currentLap = raceState.currentLap
-        var updated = strategy
-
-        switch option.action {
-        case .shiftNextPit(let toLap):
-            if let idx = updated.pitLaps.firstIndex(where: { $0 >= currentLap }) {
-                updated.pitLaps[idx] = max(currentLap, min(selectedCircuit.totalLaps - 1, toLap))
-            }
-        case .swapNextCompound(let compound):
-            if let idx = updated.pitLaps.firstIndex(where: { $0 >= currentLap }) {
-                let stintIdx = idx + 1
-                if stintIdx < updated.stintCompounds.count {
-                    updated.stintCompounds[stintIdx] = compound
-                }
-            }
-        case .addExtraStop(let atLap, let compound):
-            let clamped = max(currentLap, min(selectedCircuit.totalLaps - 1, atLap))
-            if !updated.pitLaps.contains(clamped) {
-                updated.pitStopCount += 1
-                updated.pitLaps.append(clamped)
-                updated.pitLaps.sort()
-                updated.stintCompounds.append(compound)
-            }
-        }
-
+    @discardableResult
+    func applyAlternativeStrategy(_ option: AlternativeStrategyOption) -> Bool {
+        guard (simPhase == .running || simPhase == .lightsOut), timeline != nil, !raceState.isFinished,
+              !raceState.isPittingUser,
+              engineerSnapshot.alternatives.contains(where: { $0.matchesReviewedPlan(option) }),
+              let updated = strategy.applying(
+                  option.action,
+                  currentLap: raceState.userCurrentLap,
+                  totalLaps: selectedCircuit.totalLaps
+              ) else { return false }
         strategy = updated
         respliceUserTimelineFromCurrentLap()
+        return true
     }
 
-    /// Seamlessly recomputes remaining user lap times from `currentLap` forward without resetting elapsed time.
     private func respliceUserTimelineFromCurrentLap() {
         guard let existing = timeline else { return }
-        let seed = selectedCircuit.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } + 17
-        let freshLaps = TryOnRaceEngine.computeLapTimes(
+        let splicedLaps = TryOnRaceEngine.replannedLapTimes(
             circuit: selectedCircuit,
             strategy: strategy,
-            seed: seed,
-            paceOffset: paceMode.lapTimeDeltaSeconds
+            seed: TryOnRaceEngine.userSeed(for: selectedCircuit),
+            paceMode: paceMode,
+            currentLap: raceState.userCurrentLap,
+            existingLaps: existing.userLapTimes
         )
-
-        let keepCount = max(0, min(existing.userLapTimes.count, raceState.currentLap - 1))
-        var splicedLaps = Array(existing.userLapTimes.prefix(keepCount))
-        if keepCount < freshLaps.count {
-            splicedLaps.append(contentsOf: freshLaps[keepCount...])
-        }
 
         var userCum = [0.0]
         for lap in splicedLaps {
@@ -370,15 +361,16 @@ final class TryOnStore {
     }
 
     func triggerPitNow() {
-        guard let lap = raceState.pitPromptLap else { return }
+        guard step == .raceSimulation, let lap = raceState.pitPromptLap,
+              let index = strategy.pitLaps.firstIndex(of: lap) else { return }
         acknowledgedPitLaps.insert(lap)
         // Small pit-crew synchronization bonus (0.45s) for reacting to BOX BOX
-        userPitBonusSeconds = min(0.90, userPitBonusSeconds + 0.45)
+        if rewardedStops.count < 2 { rewardedStops.insert(index) }
         refreshRaceState()
     }
 
     func skipToFinish() {
-        guard let timeline else { return }
+        guard step == .raceSimulation, let timeline else { return }
         stopSimulationLoop()
         cancelCountdown()
         let finishClock = max(timeline.userCumulative.last ?? 0, timeline.botCumulative.last ?? 0)
@@ -420,26 +412,26 @@ final class TryOnStore {
     private func startSimulationLoop() {
         stopSimulationLoop()
         simTask = Task { @MainActor [weak self] in
-            // 20 Hz SwiftUI state updates (3x less UI layout overhead) while RealityKit interpolates smoothly at 60 FPS
-            let tickNanoseconds: UInt64 = 50_000_000
+            // Sample at 20 Hz. Include scheduling delays but never jump through a long stall.
+            var lastTick = ProcessInfo.processInfo.systemUptime
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: tickNanoseconds)
-                guard !Task.isCancelled, let self, self.timeline != nil else { return }
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let self, self.step == .raceSimulation,
+                      let timeline = self.timeline, !self.raceState.isPaused else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                let elapsed = min(0.15, max(0, now - lastTick))
+                lastTick = now
+                let simRate = timeline.circuit.baseLapTime / 12.0
+                self.raceClockSeconds += elapsed * simRate * self.raceState.speedMultiplier
+                self.refreshRaceState()
 
-                if !self.raceState.isPaused {
-                    let simRate = self.selectedCircuit.baseLapTime / 12.0
-                    self.raceClockSeconds += (1.0 / 20.0) * simRate * self.raceState.speedMultiplier
-                    self.refreshRaceState()
-
-                    if self.raceState.isFinished {
-                        self.simPhase = .finished
-                        self.stopSimulationLoop()
-                        try? await Task.sleep(nanoseconds: 900_000_000)
-                        if !Task.isCancelled {
-                            self.completeRace()
-                        }
-                        return
-                    }
+                if self.raceState.isFinished {
+                    self.simPhase = .finished
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled, self.step == .raceSimulation else { return }
+                    self.simTask = nil
+                    self.completeRace()
+                    return
                 }
             }
         }
@@ -461,7 +453,7 @@ final class TryOnStore {
             at: raceClockSeconds,
             timeline: timeline,
             spline: trackSpline,
-            userPitBonusSeconds: userPitBonusSeconds,
+            rewardedStops: rewardedStops,
             acknowledgedPitLaps: acknowledgedPitLaps,
             isPaused: raceState.isPaused,
             speedMultiplier: raceState.speedMultiplier
@@ -470,7 +462,7 @@ final class TryOnStore {
 
     private func completeRace() {
         guard let timeline else { return }
-        raceResult = TryOnRaceEngine.buildResult(timeline: timeline, userPitBonusSeconds: userPitBonusSeconds)
+        raceResult = TryOnRaceEngine.buildResult(timeline: timeline, rewardedStops: rewardedStops)
         step = .raceDebrief
     }
 }

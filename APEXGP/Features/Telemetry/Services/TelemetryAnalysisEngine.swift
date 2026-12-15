@@ -134,7 +134,11 @@ enum TelemetryAnalysisEngine {
             )
         }
 
-        // Corner analysis
+        // Corner analysis: validate actual corner geometry & telemetry before classifying
+        guard section.coordinates.isEmpty || CircuitSectionAnalyzer.hasCornerCurvature(section.coordinates) else {
+            return nil
+        }
+
         let entryA = first.speedA
         let entryB = first.speedB
         let minA = slice.map(\.speedA).min() ?? 0
@@ -211,13 +215,15 @@ enum TelemetryAnalysisEngine {
             title = "\(section.name) – Early Throttle"
             shortDesc = "\(m.driver(adv!).last) gets on throttle \(mDiff) m earlier."
             primaryText = "\(mDiff) m earlier"
-        } else {
+        } else if exitDiff >= 2.0 && (exitA > minA + 5 || exitB > minB + 5) {
             momentType = .cornerExit
             adv = exitA >= exitB ? 0 : 1
             let kDiff = Int(exitDiff.rounded())
             title = "\(section.name) – Corner Exit"
             shortDesc = "\(m.driver(adv!).last) exits \(kDiff) km/h faster onto the straight."
             primaryText = "+\(kDiff) km/h exit"
+        } else {
+            return nil
         }
 
         var comparisons: [MomentMetricComparison] = []

@@ -14,26 +14,60 @@ struct DynamicMomentDetailView: View {
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                MomentHeader(title: moment.section.name, subtitle: lapLabel, onBack: onBack)
+        GeometryReader { geo in
+            let isLandscape = geo.size.width > geo.size.height
+            if isLandscape {
+                HStack(alignment: .top, spacing: 14) {
+                    ScrollView(showsIndicators: false) {
+                        CornerAnimationView(moment: moment, matchup: matchup)
+                            .padding(.bottom, 16)
+                    }
+                    .frame(width: max(0, (geo.size.width - 36 - 14) * 0.60))
 
-                MomentEyebrow(
-                    title: moment.type.rawValue,
-                    desc: "\(matchup.a.full) vs \(matchup.b.full)"
-                )
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            MomentHeader(title: moment.section.name, subtitle: lapLabel, onBack: onBack)
 
-                CornerAnimationView(moment: moment, matchup: matchup)
+                            MomentEyebrow(
+                                title: moment.type.rawValue,
+                                desc: "\(matchup.a.full) vs \(matchup.b.full)"
+                            )
 
-                if !moment.comparisons.isEmpty {
-                    comparisonsSection
+                            if !moment.comparisons.isEmpty {
+                                comparisonsSection
+                            }
+
+                            InsightCard(title: "AI Telemetry Analysis", text: moment.explanation, start: start)
+                        }
+                        .padding(.bottom, 16)
+                    }
+                    .frame(width: max(0, (geo.size.width - 36 - 14) * 0.40))
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        MomentHeader(title: moment.section.name, subtitle: lapLabel, onBack: onBack)
 
-                InsightCard(title: "AI Telemetry Analysis", text: moment.explanation, start: start)
+                        MomentEyebrow(
+                            title: moment.type.rawValue,
+                            desc: "\(matchup.a.full) vs \(matchup.b.full)"
+                        )
+
+                        CornerAnimationView(moment: moment, matchup: matchup)
+
+                        if !moment.comparisons.isEmpty {
+                            comparisonsSection
+                        }
+
+                        InsightCard(title: "AI Telemetry Analysis", text: moment.explanation, start: start)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .padding(.bottom, 24)
+                }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 10)
-            .padding(.bottom, 24)
         }
         .onAppear { start = Date() }
     }

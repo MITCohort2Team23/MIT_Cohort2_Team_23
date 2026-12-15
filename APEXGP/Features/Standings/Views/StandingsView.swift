@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 3c. STANDINGS
+// MARK: - 3c. STANDINGS (RACE INTELLIGENCE)
 
 struct StandingEntry {
     let driver: GPDriver
@@ -10,7 +10,7 @@ struct StandingEntry {
 struct StandingsView: View {
     @Bindable var store: StandingsPredictionStore
 
-    /// Demo points – swap with real data.
+    /// Demo points – preserved for HomeView compatibility.
     static let table: [StandingEntry] = GPDriver.roster.enumerated()
         .map { StandingEntry(driver: $1, points: Int(flowRand(Int($1.number) ?? 1, 11) * 220) + 20) }
         .sorted { $0.points > $1.points }
@@ -18,19 +18,43 @@ struct StandingsView: View {
     @State private var appeared = false
 
     var body: some View {
-        ZStack {
-            Backdrop()
-            VStack(spacing: 0) {
-                modePicker
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
+        NavigationStack(path: $store.raceIntel.navigationPath) {
+            ZStack {
+                Backdrop()
+                VStack(spacing: 0) {
+                    modePicker
+                        .padding(.horizontal, 18)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
 
-                switch store.mode {
-                case .predictor:
-                    StandingsPredictorFlowView(store: store)
-                case .drivers:
-                    driversStandingsList
+                    switch store.mode {
+                    case .predictor:
+                        RaceIntelHomeView(store: store.raceIntel)
+                    case .drivers:
+                        driversStandingsList
+                    }
+                }
+            }
+            .navigationDestination(for: RaceIntelRoute.self) { route in
+                switch route {
+                case .podiumBuilder:
+                    RaceIntelPodiumBuilderView(store: store.raceIntel)
+                case .thesisReview:
+                    RaceIntelThesisReviewView(store: store.raceIntel)
+                case .analysis(let raceId):
+                    RaceIntelAnalysisView(store: store.raceIntel, raceId: raceId)
+                case .history:
+                    RaceIntelHistoryView(store: store.raceIntel)
+                case .predictionDNA:
+                    RaceIntelDNAView(store: store.raceIntel)
+                case .raceCall:
+                    RaceIntelRaceCallView(store: store.raceIntel)
+                case .careerRewards:
+                    RaceIntelCareerView(store: store.raceIntel)
+                case .leagues:
+                    RaceIntelLeaguesView(store: store.raceIntel)
+                case .profile:
+                    RaceIntelProfileView(store: store.raceIntel)
                 }
             }
         }
@@ -46,7 +70,7 @@ struct StandingsView: View {
                         store.mode = mode
                     }
                 } label: {
-                    Text(mode.rawValue)
+                    Text(mode == .predictor ? "Race Intel" : mode.rawValue)
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(selected ? .white : F1.muted)
                         .frame(maxWidth: .infinity)
@@ -70,16 +94,23 @@ struct StandingsView: View {
     private var driversStandingsList: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
-                ScreenTitle(eyebrow: "DRIVERS", title: "STANDINGS",
-                            subtitle: "Demo points · connect your data source").reveal(appeared, 0)
+                ScreenTitle(
+                    eyebrow: "DRIVERS",
+                    title: "STANDINGS",
+                    subtitle: "Demo points · connect your data source"
+                ).reveal(appeared, 0)
+
                 LazyVStack(spacing: 8) {
                     ForEach(Array(Self.table.enumerated()), id: \.element.driver.id) { i, row in
                         StandingRow(row: row, position: i + 1)
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 24)
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 44)
         }
+        .contentMargins(.bottom, 24, for: .scrollContent)
     }
 }
 

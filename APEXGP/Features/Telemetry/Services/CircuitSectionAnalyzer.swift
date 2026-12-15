@@ -91,6 +91,28 @@ enum CircuitSectionAnalyzer {
         return CircuitPathData(points: normalized, cumulativeLengths: lengths, totalLength: total)
     }
 
+    /// Returns true if the polyline has meaningful geometric curvature (at least ~20° total turn),
+    /// preventing straight track segments from being misclassified as corners.
+    static func hasCornerCurvature(_ coords: [CGPoint], minTotalTurnRadians: CGFloat = 0.35) -> Bool {
+        guard coords.count >= 4 else { return false }
+        var totalTurn: CGFloat = 0
+        var prevAngle: CGFloat?
+        for i in 1..<coords.count {
+            let dx = coords[i].x - coords[i - 1].x
+            let dy = coords[i].y - coords[i - 1].y
+            guard hypot(dx, dy) > 1e-5 else { continue }
+            let angle = atan2(dy, dx)
+            if let prev = prevAngle {
+                var diff = angle - prev
+                while diff > .pi { diff -= 2 * .pi }
+                while diff < -.pi { diff += 2 * .pi }
+                totalTurn += abs(diff)
+            }
+            prevAngle = angle
+        }
+        return totalTurn >= minTotalTurnRadians
+    }
+
     /// Dynamically segments the circuit into corners and straights using the combined speed profile.
     static func analyzeSections(
         samples: [AlignedTelemetryPoint],
@@ -158,6 +180,10 @@ enum CircuitSectionAnalyzer {
             guard tEnd - tStart >= 0.025 else { continue }
 
             let coords = circuitPath.slice(from: tStart, to: tEnd)
+            // Validate that the extracted circuit geometry actually contains a corner (not a straight line)
+            if !circuitPath.isEmpty && !hasCornerCurvature(coords) {
+                continue
+            }
             sections.append(CircuitSection(
                 id: "turn-\(cornerNumber)",
                 name: "Turn \(cornerNumber)",

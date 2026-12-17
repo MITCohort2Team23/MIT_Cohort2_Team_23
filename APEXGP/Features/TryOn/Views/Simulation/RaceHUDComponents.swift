@@ -546,13 +546,22 @@ struct RaceControlLabel: View {
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .foregroundStyle(.white)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(minWidth: 44, minHeight: 44)
-        .background(
-            showsSurface ? RaceChrome.surface.opacity(0.96) : .clear,
-            in: RoundedRectangle(cornerRadius: 9)
-        )
-        .contentShape(Rectangle())
+        .modifier(OptionalLiquidGlassControl(enabled: showsSurface))
+        .contentShape(Capsule())
+    }
+}
+
+private struct OptionalLiquidGlassControl: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.liquidGlassControl(in: Capsule(), interactive: true, fallbackFill: RaceChrome.surface.opacity(0.94))
+        } else {
+            content
+        }
     }
 }
 
@@ -577,10 +586,10 @@ struct RaceTimingReadout: View {
         .monospacedDigit()
         .lineLimit(1)
         .minimumScaleFactor(0.65)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .frame(minHeight: 44)
         .foregroundStyle(.white)
-        .background(RaceChrome.shell.opacity(0.94), in: RoundedRectangle(cornerRadius: 10))
+        .liquidGlassControl(in: Capsule(), interactive: false, fallbackFill: RaceChrome.shell.opacity(0.92))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Lap \(lap) of \(totalLaps), position \(position)")
         .accessibilityValue(position > 1 && gap.isFinite ? String(format: "%.2f seconds behind the leader", max(0, gap)) : "")
@@ -1044,28 +1053,30 @@ struct RaceSessionHUD<TrackDetails: View>: View {
         .font(TryOnTypography.control(size: 13, relativeTo: .footnote))
         .monospacedDigit()
         .lineLimit(1)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 14)
         .frame(minHeight: 44)
-        .background(RaceChrome.shell.opacity(0.94), in: RoundedRectangle(cornerRadius: 10))
+        .liquidGlassControl(in: Capsule(), interactive: false, fallbackFill: RaceChrome.shell.opacity(0.92))
         .accessibilityElement(children: .ignore)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("\(carSpeed) kilometers per hour, \(tyre.name) tyres, \(tyreAge) laps old")
     }
 
     private var controls: some View {
-        HStack(spacing: 5) {
-            Button(action: onPause) { RaceControlLabel(title: isPaused ? "Resume" : "Pause") }
-                .buttonStyle(.plain)
-                .disabled(!canPause)
-                .opacity(canPause ? 1 : 0.55)
-            RaceCameraMenu(selection: cameraMode, onSelect: onCamera, onReset: onResetCamera)
-            RaceSpeedMenu(speed: playbackRate, onSelect: onRate)
-            RaceMoreControls(
-                paused: isPaused, active: canPause, finished: isFinished,
-                togglePause: onPause, lighting: lightingStyle, setLighting: onLighting,
-                details: { showDetails = true }, restart: { confirmRestart = true },
-                finish: { confirmFinish = true }
-            )
+        LiquidGlassContainer(spacing: 6) {
+            HStack(spacing: 6) {
+                Button(action: onPause) { RaceControlLabel(title: isPaused ? "Resume" : "Pause") }
+                    .buttonStyle(.plain)
+                    .disabled(!canPause)
+                    .opacity(canPause ? 1 : 0.55)
+                RaceCameraMenu(selection: cameraMode, onSelect: onCamera, onReset: onResetCamera)
+                RaceSpeedMenu(speed: playbackRate, onSelect: onRate)
+                RaceMoreControls(
+                    paused: isPaused, active: canPause, finished: isFinished,
+                    togglePause: onPause, lighting: lightingStyle, setLighting: onLighting,
+                    details: { showDetails = true }, restart: { confirmRestart = true },
+                    finish: { confirmFinish = true }
+                )
+            }
         }
     }
 }

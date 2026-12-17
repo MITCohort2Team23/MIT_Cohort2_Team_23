@@ -51,14 +51,7 @@ struct FlowResultsView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button(action: onBack) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
-                        Text("DRIVERS").font(.system(size: 12, weight: .black)).tracking(1)
-                    }.foregroundStyle(F1.red)
-                }.buttonStyle(.plain)
-
-                Spacer()
+                FlowBackBar(title: "Drivers", action: onBack)
 
                 // Small informational label only (no manual provider selection)
                 statusLabelPill
@@ -67,7 +60,7 @@ struct FlowResultsView: View {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(m.circuitData.grandPrixName.uppercased())  •  \(m.sessionTitle.uppercased())")
-                        .font(.system(size: 10, weight: .bold)).tracking(1.3)
+                        .font(.caption2.weight(.bold)).tracking(1.1)
                         .foregroundStyle(m.isLive ? F1.green : F1.red)
                         .lineLimit(1).minimumScaleFactor(0.7)
                     Text("TELEMETRY").font(.system(size: 38, weight: .black))
@@ -93,12 +86,12 @@ struct FlowResultsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.1), lineWidth: 1))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(c.fullName)
-                        .font(.system(size: 12, weight: .bold))
+                    Text(c.grandPrixName)
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text("\(c.locationLabel) · \(c.lengthFormatted) · \(c.turns) Turns")
-                        .font(.system(size: 10, weight: .medium))
+                    Text(c.lengthFormatted)
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(F1.muted)
                         .lineLimit(1)
                 }
@@ -123,22 +116,25 @@ struct FlowResultsView: View {
                 .fill(m.isLive ? F1.green : (m.dataStatus == .cached ? F1.yellow : F1.purple))
                 .frame(width: 6, height: 6)
             Text(m.dataStatus.rawValue)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.88))
             if m.dataStatus == .cached {
                 Button {
                     model.refreshCachedTelemetry()
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(F1.muted)
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Refresh cached telemetry")
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(F1.surfaceHi, in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+        .padding(.horizontal, 10)
+        .frame(minHeight: 34)
+        .liquidGlassControl(in: Capsule(), interactive: m.dataStatus == .cached, fallbackFill: F1.surfaceHi)
     }
 
     private var sessionCodeBadge: some View {
@@ -316,41 +312,56 @@ struct FlowResultsView: View {
         VStack(alignment: .leading, spacing: 14) {
             metricTabs
 
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(metric.rawValue.uppercased()) TRACE").font(.system(size: 15, weight: .black)).foregroundStyle(.white)
-                    Text(model.isLiveStreaming ? "Live telemetry updates" : "Drag to scrub or play lap")
-                        .font(.system(size: 9, weight: .medium)).foregroundStyle(F1.muted)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(metric.rawValue.uppercased()) TRACE")
+                        .font(.subheadline.weight(.black))
+                        .foregroundStyle(.white)
+                    if model.isLiveStreaming {
+                        Text("Live updates")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(F1.green)
+                    }
                 }
                 Spacer()
                 HStack(spacing: 8) {
                     HButton(feedback: .selection, action: { togglePlayback() }) {
                         HStack(spacing: 4) {
                             Image(systemName: isPlayingPlayback ? "pause.fill" : "play.fill")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.caption2.weight(.bold))
                             Text(isPlayingPlayback ? "Pause" : "Play")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.caption2.weight(.bold))
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(isPlayingPlayback ? F1.red : F1.background, in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 1))
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 44, minHeight: 36)
+                        .liquidGlassControl(
+                            in: Capsule(),
+                            tint: isPlayingPlayback ? F1.red.opacity(0.45) : nil,
+                            interactive: true,
+                            fallbackFill: isPlayingPlayback ? F1.red : F1.background
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
 
                     if m.isLive && m.openF1SessionKey != nil {
                         HButton(feedback: .selection, action: { model.toggleLiveStreaming() }) {
                             HStack(spacing: 4) {
                                 Circle().fill(model.isLiveStreaming ? F1.green : F1.muted).frame(width: 6, height: 6)
                                 Text("Live")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                             }
                             .foregroundStyle(model.isLiveStreaming ? F1.green : F1.muted)
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(F1.background, in: Capsule())
-                            .overlay(Capsule().stroke((model.isLiveStreaming ? F1.green : Color.white).opacity(0.22), lineWidth: 1))
+                            .padding(.horizontal, 12)
+                            .frame(minWidth: 44, minHeight: 36)
+                            .liquidGlassControl(
+                                in: Capsule(),
+                                tint: model.isLiveStreaming ? F1.green.opacity(0.25) : nil,
+                                interactive: true,
+                                fallbackFill: F1.background
+                            )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressStyle())
                     }
                 }
             }
@@ -359,25 +370,18 @@ struct FlowResultsView: View {
                 LegendDot(color: m.colorA, name: m.a.id)
                 LegendDot(color: m.colorB, name: m.b.id)
                 Spacer()
-                Text(m.statusSummary)
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(F1.muted.opacity(0.85))
-                    .lineLimit(1)
             }
 
             FlowTraceGraph(m: m, metric: metric, scrub: $scrub).id(metric).frame(height: 250)
 
             liveTelemetryStrip
 
-            Text(metric.blurb).font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, -2)
-
             HStack {
                 Text("0 m"); Spacer()
                 Text("\(Int(m.circuitLengthM / 2)) m"); Spacer()
                 Text("\(Int(m.circuitLengthM)) m")
             }
-            .font(.system(size: 8, weight: .bold)).foregroundStyle(F1.muted)
+            .font(.caption2.weight(.bold)).foregroundStyle(F1.muted)
 
             HStack(spacing: 8) {
                 ForEach(FlowMoment.allCases) { k in
@@ -662,10 +666,9 @@ struct FlowResultsView: View {
         let color: Color = zero ? .white : (delta < 0 ? F1.green : F1.yellow)
         let text = zero ? "0.000" : String(format: "%@%.3f", delta < 0 ? "−" : "+", abs(delta))
 
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(size: 8, weight: .black)).foregroundStyle(F1.muted)
-            Text("Δ vs rival").font(.system(size: 7, weight: .medium)).foregroundStyle(F1.muted.opacity(0.8))
-            Text(text).font(.system(size: 11, weight: .heavy, design: .monospaced)).foregroundStyle(color)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption2.weight(.black)).foregroundStyle(F1.muted)
+            Text(text).font(.caption.weight(.heavy).monospaced()).foregroundStyle(color)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
         .background(F1.background, in: RoundedRectangle(cornerRadius: 12))

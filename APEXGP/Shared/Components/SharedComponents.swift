@@ -64,7 +64,7 @@ struct LegendDot: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.82))
+            Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
         }
     }
 }
@@ -75,7 +75,7 @@ struct NameDot: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(name).font(.system(size: 10, weight: .medium)).foregroundStyle(.white.opacity(0.85))
+            Text(name).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.88))
         }
     }
 }
@@ -88,7 +88,7 @@ struct SectionTitle: View {
             RoundedRectangle(cornerRadius: 2).fill(F1.red)
                 .frame(width: 3, height: 14)
                 .shadow(color: F1.red.opacity(0.8), radius: 4)
-            Text(text).font(.system(size: 15, weight: .black)).tracking(0.3).foregroundStyle(.white)
+            Text(text).font(.subheadline.weight(.black)).tracking(0.3).foregroundStyle(.white)
         }
     }
 }
@@ -97,7 +97,7 @@ struct SectionTitle: View {
 struct Eyebrow: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 11, weight: .black)).tracking(2.5).foregroundStyle(F1.red)
+        Text(text).font(.caption2.weight(.black)).tracking(2.2).foregroundStyle(F1.red)
     }
 }
 
@@ -108,9 +108,9 @@ struct ScreenTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Eyebrow(text: eyebrow)
-            Text(title).font(.system(size: 32, weight: .black)).foregroundStyle(F1.fadeWhite)
+            Text(title).font(.largeTitle.weight(.black)).foregroundStyle(F1.fadeWhite)
             if let subtitle {
-                Text(subtitle).font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
+                Text(subtitle).font(.caption.weight(.medium)).foregroundStyle(F1.muted)
             }
         }
     }
@@ -122,19 +122,27 @@ struct CapsuleSearchField: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(F1.muted)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(F1.muted)
             TextField("", text: $text, prompt: Text(prompt).foregroundStyle(F1.muted))
-                .font(.system(size: 13, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.white).tint(F1.red).autocorrectionDisabled()
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(F1.muted)
-                }.buttonStyle(.plain)
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(F1.muted)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(F1.surface, in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.1), lineWidth: 1))
+        .padding(.leading, 14)
+        .padding(.trailing, text.isEmpty ? 14 : 4)
+        .frame(minHeight: 44)
+        .liquidGlassControl(in: Capsule(), interactive: true)
     }
 }
 
@@ -144,16 +152,31 @@ struct RedPillButton: View {
     var feedback: SensoryFeedback = .impact(weight: .medium)
     let action: () -> Void
     var body: some View {
-        HButton(feedback: feedback, action: action) {
-            HStack(spacing: 8) {
-                Text(label).font(.system(size: 14, weight: .bold))
-                Image(systemName: icon).font(.system(size: 12, weight: .bold))
+        if #available(iOS 26.0, *) {
+            HButton(feedback: feedback, action: action) {
+                HStack(spacing: 8) {
+                    Text(label).font(.subheadline.weight(.bold))
+                    Image(systemName: icon).font(.caption.weight(.bold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .padding(.vertical, 6)
             }
-            .foregroundStyle(.white).frame(maxWidth: .infinity).padding(.vertical, 15)
-            .background(Capsule().fill(F1.redGradient))
-            .shadow(color: F1.red.opacity(0.5), radius: 12, y: 4)
+            .buttonStyle(.glassProminent)
+            .tint(F1.red)
+        } else {
+            HButton(feedback: feedback, action: action) {
+                HStack(spacing: 8) {
+                    Text(label).font(.subheadline.weight(.bold))
+                    Image(systemName: icon).font(.caption.weight(.bold))
+                }
+                .foregroundStyle(.white).frame(maxWidth: .infinity).padding(.vertical, 15)
+                .background(Capsule().fill(F1.redGradient))
+                .shadow(color: F1.red.opacity(0.5), radius: 12, y: 4)
+            }
+            .buttonStyle(PressStyle())
         }
-        .buttonStyle(PressStyle())
     }
 }
 
@@ -162,10 +185,13 @@ struct ReplayButton: View {
     var body: some View {
         HButton(feedback: .impact(weight: .light), action: action) {
             HStack(spacing: 4) {
-                Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .bold))
-                Text("Replay").font(.system(size: 11, weight: .bold))
+                Image(systemName: "arrow.counterclockwise").font(.caption2.weight(.bold))
+                Text("Replay").font(.caption2.weight(.bold))
             }
             .foregroundStyle(F1.muted)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -225,20 +251,24 @@ struct FlowBackBar: View {
     let action: () -> Void
 
     var body: some View {
-        HButton(feedback: .impact(weight: .light), action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(F1.surfaceHi, in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(F1.muted)
-                Spacer()
+        HStack {
+            HButton(feedback: .impact(weight: .light), action: action) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text(title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+                .padding(.horizontal, 14)
+                .frame(minWidth: 44, minHeight: 44)
+                .liquidGlassControl(in: Capsule(), interactive: true, fallbackFill: F1.surfaceHi.opacity(0.9))
+                .contentShape(Capsule())
             }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Back to \(title)")
+            Spacer()
         }
-        .buttonStyle(PressStyle())
     }
 }

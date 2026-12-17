@@ -35,8 +35,8 @@ struct VersusLoadingView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 16)
             Text(isLiveSession ? "LIVE TELEMETRY" : "F1 TELEMETRY")
-                .font(.system(size: 9, weight: .bold))
-                .tracking(3)
+                .font(.caption2.weight(.bold))
+                .tracking(2.5)
                 .foregroundStyle(isLiveSession ? F1.green : F1.muted)
             Spacer(minLength: 10)
 
@@ -85,12 +85,23 @@ struct VersusLoadingView: View {
             Spacer(minLength: 24)
 
             if case .loaded = loadState {
-                Text("tap to continue").font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(F1.muted.opacity(0.6)).padding(.bottom, 8)
+                Button(action: onDone) {
+                    Text("Continue to Telemetry")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 44)
+                        .liquidGlassControl(in: Capsule(), tint: F1.red.opacity(0.35), interactive: true)
+                }
+                .buttonStyle(PressStyle())
+                .padding(.bottom, 8)
             } else if !isFailed {
                 Button("Cancel") { onBack() }
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(F1.muted)
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 20)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .liquidGlassControl(in: Capsule(), interactive: true)
                     .padding(.bottom, 8)
             }
         }
@@ -184,8 +195,8 @@ struct VersusLoadingView: View {
             .shadow(color: color.opacity(0.5), radius: 18)
 
             VStack(spacing: 2) {
-                Text(d.last).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                Text(d.team).font(.system(size: 9, weight: .medium)).foregroundStyle(F1.muted)
+                Text(d.last).font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                Text(d.team).font(.caption2.weight(.medium)).foregroundStyle(F1.muted)
             }
         }
         .offset(x: enter ? 0 : (fromLeft ? -240 : 240))

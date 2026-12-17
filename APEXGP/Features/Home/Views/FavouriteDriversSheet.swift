@@ -82,15 +82,11 @@ struct FavouriteDriversSheet: View {
             .navigationTitle("Favourite Drivers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    HButton(feedback: .selection) {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
                         dismiss()
-                    } label: {
-                        Text("Done")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(F1.red)
                     }
-                    .buttonStyle(.plain)
+                    .tint(F1.red)
                 }
             }
         }

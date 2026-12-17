@@ -99,6 +99,8 @@ struct SelectCircuitView: View {
         .sheet(item: $detailCircuit) { circuit in
             CircuitDetailSheet(circuit: circuit)
                 .preferredColorScheme(.dark)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -146,13 +148,13 @@ private struct SelectCircuitCard: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(circuit.grandPrixName)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 Text(circuit.locationLabel)
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.caption2.weight(.medium))
                     .foregroundStyle(F1.muted)
                     .lineLimit(1)
             }
@@ -190,13 +192,14 @@ private struct CircuitDetailSheet: View {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.footnote.weight(.bold))
                             .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(F1.surfaceHi, in: Circle())
-                            .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 1))
+                            .frame(width: 44, height: 44)
+                            .liquidGlassControl(in: Circle(), interactive: true, fallbackFill: F1.surfaceHi)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(PressStyle())
+                    .accessibilityLabel("Close circuit details")
                 }
 
                 ZStack {
@@ -231,11 +234,11 @@ private struct CircuitDetailSheet: View {
     private func metricCard(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.system(size: 9, weight: .black))
-                .tracking(1.2)
+                .font(.caption2.weight(.black))
+                .tracking(1.1)
                 .foregroundStyle(F1.muted)
             Text(value)
-                .font(.system(size: 13, weight: .bold))
+                .font(.footnote.weight(.bold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)

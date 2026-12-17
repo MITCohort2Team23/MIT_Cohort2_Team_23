@@ -113,8 +113,8 @@ struct GridRivalsView: View {
             if let code = store.roomCode, store.isHost {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("ROOM CODE READY (LOCAL PREVIEW)")
-                        .font(.system(size: 9, weight: .black))
-                        .tracking(1.2)
+                        .font(.caption2.weight(.black))
+                        .tracking(1.0)
                         .foregroundStyle(F1.purple)
                     HStack {
                         Text(code)

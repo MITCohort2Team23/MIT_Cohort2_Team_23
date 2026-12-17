@@ -50,6 +50,9 @@ struct RaceIntelSectionHeader: View {
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(F1.muted)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

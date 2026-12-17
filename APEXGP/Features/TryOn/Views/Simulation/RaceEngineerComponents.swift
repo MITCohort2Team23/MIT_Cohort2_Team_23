@@ -17,23 +17,30 @@ struct SimulationModeSwitcher: View {
     let onSelect: (SimulationViewMode) -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(SimulationViewMode.allCases) { mode in
-                let isSelected = mode == selected
-                Button {
-                    onSelect(mode)
-                } label: {
-                    Text(mode.rawValue)
-                        .font(TryOnTypography.control(size: 13, relativeTo: .footnote))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .foregroundStyle(isSelected ? RaceChrome.shell : .white)
-                        .padding(.horizontal, compact ? 10 : 14)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(isSelected ? Color.white : RaceChrome.surface, in: RoundedRectangle(cornerRadius: 9))
+        LiquidGlassContainer(spacing: 4) {
+            HStack(spacing: 4) {
+                ForEach(SimulationViewMode.allCases) { mode in
+                    let isSelected = mode == selected
+                    Button {
+                        onSelect(mode)
+                    } label: {
+                        Text(mode.rawValue)
+                            .font(TryOnTypography.control(size: 13, relativeTo: .footnote))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, compact ? 12 : 14)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .liquidGlassControl(
+                                in: Capsule(),
+                                tint: isSelected ? F1.racingRed.opacity(0.45) : nil,
+                                interactive: true,
+                                fallbackFill: isSelected ? F1.racingRed : RaceChrome.surface
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
@@ -74,8 +81,8 @@ struct EngineerPanelCard<Content: View, Trailing: View>: View {
                     .foregroundStyle(accent)
 
                 Text(title.uppercased())
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .tracking(1.3)
+                    .font(.caption2.weight(.black).monospaced())
+                    .tracking(1.1)
                     .foregroundStyle(.white.opacity(0.92))
 
                 Spacer(minLength: 4)
@@ -113,8 +120,8 @@ struct EngineerMetricTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label.uppercased())
-                .font(.system(size: 8.5, weight: .black, design: .monospaced))
-                .tracking(0.9)
+                .font(.caption2.weight(.black).monospaced())
+                .tracking(0.8)
                 .foregroundStyle(F1.muted)
                 .lineLimit(1)
 

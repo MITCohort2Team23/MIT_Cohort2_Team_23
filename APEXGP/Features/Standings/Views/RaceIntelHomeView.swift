@@ -72,9 +72,12 @@ struct RaceIntelHomeView: View {
             } label: {
                 Image(systemName: "info.circle")
                     .font(.title3)
-                    .foregroundStyle(F1.muted)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 44, height: 44)
+                    .liquidGlassControl(in: Circle(), interactive: true)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel("How Race Intelligence metrics work")
         }
         .opacity(appeared ? 1 : 0)

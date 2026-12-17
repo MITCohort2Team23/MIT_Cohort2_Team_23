@@ -18,7 +18,7 @@ struct TryOnHomeView: View {
                 ScreenTitle(
                     eyebrow: "SIMULATOR · PIT WALL",
                     title: "TRY-ON",
-                    subtitle: "Build strategies, battle rivals, test your lights-out reflexes"
+                    subtitle: "Choose a mode: duel 1v1 vs AI, battle 2–4 cars, or practice lights-out starts"
                 )
                 .reveal(appeared, 0)
 
@@ -41,133 +41,137 @@ struct TryOnHomeView: View {
     // MARK: - A. Strategy Lab Banner
 
     private var strategyLabBanner: some View {
-        let circuit = store.selectedCircuit
+        HButton(action: { store.openCircuitSelect() }) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "flag.checkered.2.crossed")
+                            .font(.caption2.weight(.bold))
+                        Text("SOLO · 1V1 VS \(Driver.bot.name.uppercased())")
+                            .font(.caption2.weight(.black))
+                            .tracking(1.1)
+                    }
+                    .foregroundStyle(F1.red)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(F1.red.opacity(0.16), in: Capsule())
+                    .overlay(Capsule().stroke(F1.red.opacity(0.4), lineWidth: 1))
 
-        return HButton(action: { store.openCircuitSelect() }) {
-            ZStack(alignment: .topLeading) {
+                    Spacer()
+
+                    HStack(spacing: 5) {
+                        Text("Start")
+                            .font(.caption.weight(.bold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .liquidGlassControl(in: Capsule(), tint: F1.red.opacity(0.65), interactive: true, fallbackFill: F1.red)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("STRATEGY LAB")
+                        .font(.title2.weight(.black))
+                        .foregroundStyle(.white)
+                    Text("Duel \(Driver.bot.name) 1v1. Pick a circuit, choose tyres, and watch your pit calls play out in 3D.")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    stepTag(icon: "map", label: "Circuit")
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(F1.muted)
+                    stepTag(icon: "circle.circle", label: "Tyres & Pits")
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(F1.muted)
+                    stepTag(icon: "cube.transparent", label: "3D Race")
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
                 LinearGradient(
-                    colors: [F1.red.opacity(0.32), circuit.tint.opacity(0.24), F1.surface],
+                    colors: [F1.red.opacity(0.30), F1.surfaceHi, F1.surface],
                     startPoint: .topTrailing,
                     endPoint: .bottomLeading
                 )
-
-                CircuitSVGView(fileName: circuit.svgFileName)
-                    .frame(width: 150, height: 110)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(16)
-                    .opacity(0.85)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Image(systemName: "flag.checkered.2.crossed")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("PIT WALL SIMULATOR")
-                                .font(.system(size: 9, weight: .black))
-                                .tracking(1.4)
-                        }
-                        .foregroundStyle(F1.red)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(F1.red.opacity(0.16), in: Capsule())
-                        .overlay(Capsule().stroke(F1.red.opacity(0.4), lineWidth: 1))
-
-                        Spacer()
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(F1.red, in: Circle())
-                            .shadow(color: F1.red.opacity(0.55), radius: 8)
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("STRATEGY LAB")
-                            .font(.system(size: 26, weight: .black))
-                            .foregroundStyle(.white)
-                        Text("Pick your tires. Plan your pit stops. Test your calls on the circuit.")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: 230, alignment: .leading)
-                    }
-
-                    Spacer(minLength: 10)
-
-                    HStack(spacing: 8) {
-                        CountryCodeBadge(code: circuit.countryCode)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(circuit.grandPrixName)
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Text("\(circuit.distanceLabel) · \(circuit.weather)")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(F1.muted)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.12), lineWidth: 1))
-                }
-                .padding(18)
-            }
-            .frame(minHeight: 224)
-            .clipShape(RoundedRectangle(cornerRadius: 24))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 24)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .stroke(
-                        LinearGradient(colors: [F1.red.opacity(0.6), .white.opacity(0.10)],
+                        LinearGradient(colors: [F1.red.opacity(0.55), .white.opacity(0.10)],
                                        startPoint: .topTrailing, endPoint: .bottomLeading),
                         lineWidth: 1.2
                     )
             }
-            .shadow(color: F1.red.opacity(0.22), radius: 18, y: 8)
+            .shadow(color: F1.red.opacity(0.20), radius: 16, y: 8)
         }
         .buttonStyle(PressStyle())
+    }
+
+    private func stepTag(icon: String, label: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(F1.red)
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.42), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.10), lineWidth: 1))
     }
 
     // MARK: - B. Grid Rivals
 
     private var gridRivalsCard: some View {
         HButton(action: { store.openGridRivals() }) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Image(systemName: "person.2.fill")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(F1.purple)
-                            Text("MULTIPLAYER ROOM")
-                                .font(.system(size: 9, weight: .black))
-                                .tracking(1.4)
+                            Text("MULTI-CAR · 2 OR 4 DRIVERS")
+                                .font(.caption2.weight(.black))
+                                .tracking(1.1)
                                 .foregroundStyle(F1.purple)
                         }
                         Text("GRID RIVALS")
-                            .font(.system(size: 20, weight: .black))
+                            .font(.title3.weight(.black))
                             .foregroundStyle(.white)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(F1.surfaceHi, in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
+                        .frame(width: 34, height: 34)
+                        .liquidGlassControl(in: Circle(), interactive: true, fallbackFill: F1.surfaceHi)
                 }
 
-                Text("Two or four friends. One circuit. Whose strategy is fastest?")
-                    .font(.system(size: 12, weight: .medium))
+                Text("Battle 1 or 3 AI rivals in a simulated multiplayer room. Your lights-out reaction sets the grid; strategy wins the race.")
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(F1.muted)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 8) {
-                    roomPill(icon: "plus.circle.fill", label: "Create Room", accent: F1.purple)
-                    roomPill(icon: "number.square.fill", label: "Join with Code", accent: .white.opacity(0.85))
+                HStack(spacing: 10) {
+                    Label("Create or Join Room", systemImage: "rectangle.stack.person.crop")
+                    Text("·")
+                    Text("Local AI Preview")
                 }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.75))
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -182,22 +186,10 @@ struct TryOnHomeView: View {
                     )
                 }
             )
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(F1.purple.opacity(0.35), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(F1.purple.opacity(0.35), lineWidth: 1))
         }
         .buttonStyle(PressStyle())
-    }
-
-    private func roomPill(icon: String, label: String, accent: Color) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 11, weight: .bold))
-            Text(label).font(.system(size: 11, weight: .bold))
-        }
-        .foregroundStyle(accent)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 7)
-        .background(F1.background.opacity(0.75), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.10), lineWidth: 1))
     }
 
     // MARK: - C. Reaction Rush
@@ -209,35 +201,34 @@ struct TryOnHomeView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Image(systemName: "bolt.fill")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(F1.red)
                             Text("LIGHTS OUT PRACTICE")
-                                .font(.system(size: 9, weight: .black))
-                                .tracking(1.4)
+                                .font(.caption2.weight(.black))
+                                .tracking(1.1)
                                 .foregroundStyle(F1.red)
                         }
                         Text("REACTION RUSH")
-                            .font(.system(size: 20, weight: .black))
+                            .font(.title3.weight(.black))
                             .foregroundStyle(.white)
                     }
                     Spacer()
                     if let best = store.reactionBestMs {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text("BEST")
-                                .font(.system(size: 8, weight: .black))
-                                .tracking(1)
+                                .font(.caption2.weight(.black))
+                                .tracking(0.9)
                                 .foregroundStyle(F1.muted)
                             Text("\(best) ms")
-                                .font(.system(size: 14, weight: .black, design: .monospaced))
+                                .font(.subheadline.weight(.black).monospaced())
                                 .foregroundStyle(F1.green)
                         }
                     } else {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(F1.surfaceHi, in: Circle())
-                            .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
+                            .frame(width: 34, height: 34)
+                            .liquidGlassControl(in: Circle(), interactive: true, fallbackFill: F1.surfaceHi)
                     }
                 }
 
@@ -260,15 +251,9 @@ struct TryOnHomeView: View {
                     }
                 }
 
-                HStack {
-                    Text("Tap when all five red lights go out")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(F1.muted)
-                    Spacer()
-                    Text("Launch →")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(F1.red)
-                }
+                Text("Standalone mini-game: tap as soon as all five red lights go out.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(F1.muted)
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -63,33 +63,12 @@ struct StandingsView: View {
     }
 
     private var modePicker: some View {
-        HStack(spacing: 6) {
+        Picker("Standings mode", selection: $store.mode) {
             ForEach(StandingsTabMode.allCases) { mode in
-                let selected = store.mode == mode
-                HButton(feedback: .impact(weight: .light)) {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        store.mode = mode
-                    }
-                } label: {
-                    Text(mode == .predictor ? "Race Intel" : mode.rawValue)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(selected ? .white : F1.muted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11)
-                                .fill(selected ? F1.surfaceHi : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11)
-                                .stroke(selected ? .white.opacity(0.14) : Color.clear, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
+                Text(mode == .predictor ? "Race Intel" : mode.rawValue).tag(mode)
             }
         }
-        .padding(4)
-        .flowCard(radius: 15)
+        .pickerStyle(.segmented)
     }
 
     private var driversStandingsList: some View {

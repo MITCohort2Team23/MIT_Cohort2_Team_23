@@ -50,6 +50,8 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showFavouriteSheet) {
             FavouriteDriversSheet(favouriteDriverIDsRaw: $favouriteDriverIDsRaw)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -81,20 +83,24 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text(race.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(Color(hex: "FF5A4D"))
-                            .padding(.horizontal, 10).padding(.vertical, 3)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(Color(hex: "5A1015").opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
                         Spacer()
                         HButton(feedback: .selection, action: { showSchedule = true }) {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 Text("\(race.date.formatted(.dateTime.year())) Schedule")
-                                    .font(.system(size: 14, weight: .medium))
-                                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                                    .font(.footnote.weight(.semibold))
+                                Image(systemName: "chevron.right").font(.caption2.weight(.bold))
                             }
                             .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .liquidGlassControl(in: Capsule(), interactive: true, fallbackFill: F1.surface.opacity(0.7))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("View \(race.date.formatted(.dateTime.year())) Race Schedule")
                     }
 
                     HStack(alignment: .center) {
@@ -114,18 +120,18 @@ struct HomeView: View {
                     }
                     .padding(.top, 18)
 
-                    Spacer().frame(height:42)
+                    Spacer(minLength: 24)
 
                     // Ticks once a second. Digits change instantly, no transition.
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         countdown(at: ctx.date)
                     }
                 }
-                .padding(12)
+                .padding(14)
             }
-            .frame(height: 220)
-            .clipShape(RoundedRectangle(cornerRadius: 26))
-            .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.14), lineWidth: 1) }
+            .frame(minHeight: 220)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 1) }
         }
     }
 
@@ -146,7 +152,7 @@ struct HomeView: View {
         VStack(spacing: 2) {
             Text(String(format: "%02d", value))
                 .font(.system(size: 38, weight: .bold)).monospacedDigit().foregroundStyle(.white)
-            Text(label).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+            Text(label).font(.caption2).foregroundStyle(.white.opacity(0.68))
         }
         .frame(maxWidth: .infinity)
     }
@@ -200,19 +206,19 @@ struct HomeView: View {
                 HButton(feedback: .selection) {
                     showFavouriteSheet = true
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.caption2.weight(.bold))
                         Text("Edit")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.caption.weight(.bold))
                     }
                     .foregroundStyle(F1.red)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(F1.red.opacity(0.14), in: Capsule())
-                    .overlay(Capsule().stroke(F1.red.opacity(0.38), lineWidth: 1))
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .liquidGlassControl(in: Capsule(), tint: F1.red.opacity(0.22), interactive: true, fallbackFill: F1.red.opacity(0.14))
                 }
                 .buttonStyle(PressStyle())
+                .accessibilityLabel("Edit favourite drivers")
             }
 
             TabView(selection: $selectedFavourite) {
@@ -248,6 +254,8 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Favourite driver \(selectedFavourite + 1) of \(count)")
     }
 
     private func favouriteCard(for driver: GPDriver) -> some View {
@@ -288,8 +296,8 @@ struct HomeView: View {
 
                     HStack(spacing: 6) {
                         Text("WDC STANDING")
-                            .font(.system(size: 9, weight: .bold))
-                            .tracking(1)
+                            .font(.caption2.weight(.bold))
+                            .tracking(0.8)
                             .foregroundStyle(F1.muted)
                         Text("P\(standing.position)")
                             .font(.system(size: 14, weight: .black, design: .monospaced))
@@ -364,8 +372,11 @@ struct HomeView: View {
                     }
                 } label: {
                     Text("See All")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(F1.red)
+                        .padding(.horizontal, 8)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -430,6 +441,8 @@ struct ProfileAvatar: View {
         .clipShape(Circle())
         .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1.5))
         .overlay(Circle().stroke(F1.red.opacity(0.55), lineWidth: 1).padding(-4))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Profile avatar")
     }
 }
 

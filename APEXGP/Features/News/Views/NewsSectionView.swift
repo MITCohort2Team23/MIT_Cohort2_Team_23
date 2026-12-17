@@ -16,11 +16,14 @@ struct NewsSectionView: View {
                 Button(action: onSeeAll) {
                     HStack(spacing: 4) {
                         Text("See All")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.caption.weight(.bold))
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.caption2.weight(.bold))
                     }
                     .foregroundStyle(F1.red)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

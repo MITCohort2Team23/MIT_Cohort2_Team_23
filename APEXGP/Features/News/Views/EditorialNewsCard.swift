@@ -16,7 +16,7 @@ struct EditorialNewsCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
                     Text(item.category.rawValue.uppercased())
-                        .font(.system(size: 9, weight: .black))
+                        .font(.caption2.weight(.black))
                         .tracking(0.8)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
@@ -26,8 +26,8 @@ struct EditorialNewsCard: View {
                     Spacer()
 
                     Text(item.age)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.78))
                 }
 
                 Spacer(minLength: 8)
@@ -41,14 +41,14 @@ struct EditorialNewsCard: View {
 
                     if let speaker = item.speaker {
                         Text("— \(speaker) · \(item.source)")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.8))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.82))
                             .lineLimit(1)
                             .padding(.top, 4)
                     }
                 } else {
                     Text(item.title)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
@@ -56,7 +56,7 @@ struct EditorialNewsCard: View {
             }
             .padding(14)
         }
-        .frame(height: 165)
+        .frame(minHeight: 165)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay(

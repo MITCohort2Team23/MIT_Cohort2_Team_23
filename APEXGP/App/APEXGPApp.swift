@@ -13,24 +13,24 @@ struct F1CompanionApp: App {
     }
 }
 
-enum AppTab: CaseIterable {
+enum AppTab: Hashable, CaseIterable {
     case home, telemetry, tryon, standings
 
     var title: String {
         switch self {
         case .home:      return "Home"
         case .telemetry: return "Telemetry"
-        case .tryon:     return "TRYON"
+        case .tryon:     return "Try-On"
         case .standings: return "Standings"
         }
     }
 
     var icon: String {
         switch self {
-        case .home:      return "house"
+        case .home:      return "house.fill"
         case .telemetry: return "chart.line.uptrend.xyaxis"
         case .tryon:     return "headphones"
-        case .standings: return "trophy"
+        case .standings: return "trophy.fill"
         }
     }
 }
@@ -58,11 +58,41 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        ZStack {
-            F1.background.ignoresSafeArea()
+        tabContent
+            .tint(F1.red)
+            .onChange(of: tab) { _, newTab in
+                if newTab == .tryon {
+                    tryOnStore.backToHome()
+                } else if newTab == .standings {
+                    standingsStore.mode = .predictor
+                    standingsStore.step = .makePicks
+                }
+            }
+            .animation(.spring(response: 0.45, dampingFraction: 0.9), value: isImmersive)
+            .statusBarHidden(isImmersive)
+            .persistentSystemOverlays(isImmersive ? .hidden : .automatic)
+            .sensoryFeedback(.impact(weight: .light), trigger: tab)
+            .onAppear {
+                #if DEBUG
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("-TryOnTab") {
+                    tab = .tryon
+                }
+                if args.contains("-TryOnAutoSim") {
+                    tab = .tryon
+                    tryOnStore.startRace()
+                    if args.contains("-TryOnAutoStart") {
+                        tryOnStore.beginSimulation()
+                    }
+                }
+                #endif
+            }
+    }
 
-            switch tab {
-            case .home:
+    @ViewBuilder
+    private var tabContent: some View {
+        let base = TabView(selection: $tab) {
+            Tab(AppTab.home.title, systemImage: AppTab.home.icon, value: .home) {
                 HomeView(
                     tryOnStore: tryOnStore,
                     onOpenTelemetry: {
@@ -74,78 +104,27 @@ struct RootTabView: View {
                         tab = .tryon
                     }
                 )
-            case .telemetry:
+            }
+
+            Tab(AppTab.telemetry.title, systemImage: AppTab.telemetry.icon, value: .telemetry) {
                 TelemetryFlowView(model: telemetry)
-            case .tryon:
+            }
+
+            Tab(AppTab.tryon.title, systemImage: AppTab.tryon.icon, value: .tryon) {
                 TryOnFlowView(store: tryOnStore)
-            case .standings:
+                    .toolbarVisibility(isImmersive ? .hidden : .visible, for: .tabBar)
+            }
+
+            Tab(AppTab.standings.title, systemImage: AppTab.standings.icon, value: .standings) {
                 StandingsView(store: standingsStore)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !isImmersive {
-                tabBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: isImmersive)
-        .statusBarHidden(isImmersive)
-        .persistentSystemOverlays(isImmersive ? .hidden : .automatic)
-        .sensoryFeedback(.impact(weight: .light), trigger: tab)
-        .onAppear {
-            #if DEBUG
-            let args = ProcessInfo.processInfo.arguments
-            if args.contains("-TryOnTab") {
-                tab = .tryon
-            }
-            if args.contains("-TryOnAutoSim") {
-                tab = .tryon
-                tryOnStore.startRace()
-                if args.contains("-TryOnAutoStart") {
-                    tryOnStore.beginSimulation()
-                }
-            }
-            #endif
-        }
-    }
 
-    private var tabBar: some View {
-        HStack(spacing: 0) {
-            ForEach(AppTab.allCases, id: \.self) { t in
-                Button {
-                    if t == .tryon {
-                        tryOnStore.backToHome()
-                    } else if t == .standings {
-                        standingsStore.mode = .predictor
-                        standingsStore.step = .makePicks
-                    }
-                    tab = t
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: t.icon)
-                            .font(.system(size: 22))
-                            .frame(height: 24)
-                        Text(t.title)
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(tab == t ? F1.red : .white)
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
+        if #available(iOS 26.0, *) {
+            base.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            base
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background {
-            Capsule()
-                .fill(Color.black.opacity(0.75))
-                .background(.ultraThinMaterial, in: Capsule())
-        }
-        .overlay { Capsule().stroke(.white.opacity(0.18), lineWidth: 1) }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
     }
 }
 

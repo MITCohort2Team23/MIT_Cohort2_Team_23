@@ -111,15 +111,20 @@ struct NewsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 HButton(feedback: .impact(weight: .light), action: onBack) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.footnote.weight(.semibold))
                         Text("Home")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                     }
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 14)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .liquidGlassControl(in: Capsule(), interactive: true, fallbackFill: F1.surface.opacity(0.85))
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Back to Home")
 
                 Spacer()
 
@@ -132,13 +137,14 @@ struct NewsView: View {
                     }
                 } label: {
                     Image(systemName: viewModel.isSearchVisible ? "xmark" : "magnifyingglass")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(F1.surface.opacity(0.8), in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.1), lineWidth: 1))
+                        .frame(width: 44, height: 44)
+                        .liquidGlassControl(in: Circle(), interactive: true, fallbackFill: F1.surface.opacity(0.85))
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
+                .accessibilityLabel(viewModel.isSearchVisible ? "Close search" : "Search news")
             }
 
             Text("NEWS")

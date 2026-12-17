@@ -373,15 +373,15 @@ struct RaceSimulationView: View {
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("ON THE STARTING GRID")
-                        .font(.system(size: 9, weight: .black))
-                        .tracking(1.5)
+                        .font(.caption2.weight(.black))
+                        .tracking(1.3)
                         .foregroundStyle(F1.racingRed)
                     Text(circuit.grandPrixName)
-                        .font(.system(size: 17, weight: .black))
+                        .font(.headline.weight(.black))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text("\(circuit.totalLaps) Laps · \(circuit.weather)")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(F1.muted)
 
                     HStack(spacing: 6) {
@@ -389,7 +389,7 @@ struct RaceSimulationView: View {
                             HStack(spacing: 4) {
                                 TyreCompoundBadge(compound: stint.compound, size: 18)
                                 Text(stint.rangeLabel)
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .font(.caption2.weight(.bold).monospaced())
                                     .foregroundStyle(.white)
                             }
                             .padding(.horizontal, 6)
@@ -424,14 +424,14 @@ struct RaceSimulationView: View {
             VStack(spacing: 14) {
                 VStack(spacing: 4) {
                     Text("ON THE STARTING GRID")
-                        .font(.system(size: 10, weight: .black))
-                        .tracking(1.6)
+                        .font(.caption2.weight(.black))
+                        .tracking(1.4)
                         .foregroundStyle(F1.racingRed)
                     Text(circuit.grandPrixName)
-                        .font(.system(size: 20, weight: .black))
+                        .font(.title3.weight(.black))
                         .foregroundStyle(.white)
                     Text("\(circuit.totalLaps) Laps · \(circuit.weather)")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(F1.muted)
                 }
 
@@ -440,7 +440,7 @@ struct RaceSimulationView: View {
                         HStack(spacing: 5) {
                             TyreCompoundBadge(compound: stint.compound, size: 22)
                             Text(stint.rangeLabel)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.caption2.weight(.bold).monospaced())
                                 .foregroundStyle(.white)
                         }
                         .padding(.horizontal, 8)

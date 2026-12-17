@@ -82,8 +82,8 @@ struct ReactionRushView: View {
     private func statBox(title: String, value: String, accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 9, weight: .black))
-                .tracking(1.2)
+                .font(.caption2.weight(.black))
+                .tracking(1.0)
                 .foregroundStyle(F1.muted)
             Text(value)
                 .font(.system(size: 22, weight: .black, design: .monospaced))

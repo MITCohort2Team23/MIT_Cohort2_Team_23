@@ -40,13 +40,14 @@ struct ScheduleView: View {
                             dismiss()
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.footnote.weight(.bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 34, height: 34)
-                                .background(F1.surfaceHi, in: Circle())
-                                .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 1))
+                                .frame(width: 44, height: 44)
+                                .liquidGlassControl(in: Circle(), interactive: true, fallbackFill: F1.surfaceHi)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(PressStyle())
+                        .accessibilityLabel("Close schedule")
                     }
                     .reveal(appeared, 0)
 
@@ -126,28 +127,12 @@ struct ScheduleView: View {
     }
 
     private var filterTabs: some View {
-        HStack(spacing: 4) {
+        Picker("Race filter", selection: $filter) {
             ForEach(Filter.allCases, id: \.self) { f in
-                HButton(feedback: .selection, action: {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { filter = f }
-                }) {
-                    Text(f.rawValue).font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(filter == f ? .white : F1.muted)
-                        .frame(maxWidth: .infinity).padding(.vertical, 10)
-                        .background {
-                            if filter == f {
-                                Capsule().fill(F1.redGradient)
-                                    .shadow(color: F1.red.opacity(0.5), radius: 8, y: 2)
-                                    .matchedGeometryEffect(id: "filter", in: ns)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
+                Text(f.rawValue).tag(f)
             }
         }
-        .padding(4)
-        .background(F1.background.opacity(0.7), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.08), lineWidth: 1))
+        .pickerStyle(.segmented)
     }
 }
 

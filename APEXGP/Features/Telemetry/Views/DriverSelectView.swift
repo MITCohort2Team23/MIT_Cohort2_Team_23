@@ -58,37 +58,24 @@ struct DriverSelectView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: onBack) {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
-                    Text("CIRCUITS").font(.system(size: 12, weight: .black)).tracking(1)
-                }.foregroundStyle(F1.red)
-            }.buttonStyle(.plain)
+            FlowBackBar(title: "Circuits", action: onBack)
 
-            Text("CHOOSE YOUR DRIVER").font(.system(size: 28, weight: .black)).foregroundStyle(.white)
-            Text("Select season, session, and two drivers to compare telemetry")
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(F1.muted)
+            Text("CHOOSE DRIVERS").font(.title.weight(.black)).foregroundStyle(.white)
 
             let selectedCircuit = model.selectedCircuitData
             HStack(spacing: 10) {
                 HButton(feedback: .selection, action: onBack) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         CircuitSVGView(fileName: selectedCircuit.svgFileName)
-                            .frame(width: 40, height: 30)
+                            .frame(width: 34, height: 26)
                             .padding(4)
-                            .background(F1.surfaceHi, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.1), lineWidth: 1))
+                            .background(F1.surfaceHi, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.1), lineWidth: 1))
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(selectedCircuit.grandPrixName)
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Text("\(selectedCircuit.locationLabel) · \(selectedCircuit.lengthFormatted)")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(F1.muted)
-                                .lineLimit(1)
-                        }
+                        Text(selectedCircuit.grandPrixName)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -104,15 +91,17 @@ struct DriverSelectView: View {
                         Button("\(String(yr)) Season") { model.setYear(yr) }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(String(model.selectedYear)).font(.system(size: 10, weight: .black, design: .monospaced))
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    HStack(spacing: 5) {
+                        Text(String(model.selectedYear))
+                            .font(.caption2.weight(.black).monospaced())
+                        Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(F1.surface, in: Capsule())
-                    .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 1))
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .liquidGlassControl(in: Capsule(), interactive: true)
                 }
+                .accessibilityLabel("Season \(String(model.selectedYear))")
             }
         }
     }
@@ -123,7 +112,7 @@ struct DriverSelectView: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini).tint(F1.red)
                     Text("Loading \(String(model.selectedYear)) sessions...")
-                        .font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
+                        .font(.caption2.weight(.medium)).foregroundStyle(F1.muted)
                 }
                 .padding(.vertical, 4)
             } else {
@@ -137,15 +126,22 @@ struct DriverSelectView: View {
                                         Circle().fill(F1.green).frame(width: 6, height: 6)
                                     }
                                     Text(s.name)
-                                        .font(.system(size: 11, weight: .bold))
+                                        .font(.caption2.weight(.bold))
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(selected ? .white : F1.muted)
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .background(selected ? F1.surfaceHi : F1.surface, in: Capsule())
-                                .overlay(Capsule().stroke(selected ? F1.red : .white.opacity(0.1), lineWidth: selected ? 1.3 : 1))
+                                .padding(.horizontal, 14)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .liquidGlassControl(
+                                    in: Capsule(),
+                                    tint: selected ? F1.red.opacity(0.35) : nil,
+                                    interactive: true,
+                                    fallbackFill: selected ? F1.surfaceHi : F1.surface
+                                )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressStyle())
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityLabel(s.isLiveAvailable ? "\(s.name), live" : s.name)
                         }
                     }
                 }
@@ -153,11 +149,12 @@ struct DriverSelectView: View {
 
             if let err = model.sessionsError {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(F1.yellow)
-                    Text(err).font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted).lineLimit(2)
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(F1.yellow)
+                    Text(err).font(.caption2.weight(.medium)).foregroundStyle(F1.muted).lineLimit(2)
                     Spacer()
                     Button("Retry") { model.loadSessionsForCurrentCircuit() }
-                        .font(.system(size: 10, weight: .bold)).foregroundStyle(F1.red)
+                        .font(.caption2.weight(.bold)).foregroundStyle(F1.red)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .padding(8)
                 .background(F1.surface, in: RoundedRectangle(cornerRadius: 10))
@@ -174,14 +171,19 @@ struct DriverSelectView: View {
                 ForEach(availableTeams, id: \.self) { t in Button(t) { teamFilter = t } }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal.decrease").font(.system(size: 12, weight: .bold))
-                    Text(teamFilter ?? "Filter").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Image(systemName: "line.3.horizontal.decrease").font(.caption.weight(.bold))
+                    Text(teamFilter ?? "Filter").font(.caption.weight(.semibold)).lineLimit(1)
                 }
                 .foregroundStyle(teamFilter == nil ? .white : F1.red)
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .background(F1.surface, in: Capsule())
-                .overlay(Capsule().stroke(teamFilter == nil ? .white.opacity(0.1) : F1.red.opacity(0.6), lineWidth: 1))
+                .padding(.horizontal, 14)
+                .frame(minWidth: 44, minHeight: 44)
+                .liquidGlassControl(
+                    in: Capsule(),
+                    tint: teamFilter == nil ? nil : F1.red.opacity(0.28),
+                    interactive: true
+                )
             }
+            .accessibilityLabel("Filter by team: \(teamFilter ?? "All teams")")
         }
     }
 
@@ -193,11 +195,15 @@ struct DriverSelectView: View {
             HButton(feedback: .impact(weight: .light), action: {
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.7)) { swap(&you, &rival) }
             }) {
-                Image(systemName: "arrow.left.arrow.right").font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(F1.muted).frame(width: 30, height: 30)
-                    .background(F1.surface, in: Circle()).overlay(Circle().stroke(.white.opacity(0.1), lineWidth: 1))
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(F1.muted)
+                    .frame(width: 44, height: 44)
+                    .liquidGlassControl(in: Circle(), interactive: true)
+                    .contentShape(Circle())
             }
             .buttonStyle(PressStyle())
+            .accessibilityLabel("Swap Driver 1 and Driver 2")
             slot(title: "Driver 2", tint: F1.purple, driver: rival) {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { rival = nil }
             }
@@ -211,15 +217,15 @@ struct DriverSelectView: View {
                     SafePhoto(asset: d.asset).frame(width: 32, height: 32)
                         .background(d.color.opacity(0.3)).clipShape(Circle())
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title.uppercased()).font(.system(size: 8, weight: .black)).tracking(1).foregroundStyle(tint)
-                        Text(d.full).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                        Text(d.team).font(.system(size: 8, weight: .medium)).foregroundStyle(F1.muted)
+                        Text(title.uppercased()).font(.caption2.weight(.black)).tracking(0.8).foregroundStyle(tint)
+                        Text(d.full).font(.caption2.weight(.bold)).foregroundStyle(.white)
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                        Text(d.team).font(.caption2.weight(.medium)).foregroundStyle(F1.muted)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.system(size: 12, weight: .bold)).foregroundStyle(tint)
-                        Text("Select driver").font(.system(size: 10, weight: .medium)).foregroundStyle(F1.muted)
+                        Text(title).font(.caption.weight(.bold)).foregroundStyle(tint)
+                        Text("Select driver").font(.caption2.weight(.medium)).foregroundStyle(F1.muted)
                     }
                 }
                 Spacer(minLength: 0)
@@ -266,21 +272,29 @@ struct DriverSelectView: View {
             LinearGradient(colors: [.black.opacity(0.8), .clear], startPoint: .bottom, endPoint: .center)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(d.full).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                Text(d.full).font(.caption.weight(.bold)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.75)
                 HStack(spacing: 4) {
                     Circle().fill(d.color).frame(width: 5, height: 5)
-                    Text(d.team).font(.system(size: 9, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text(d.team).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.78))
                 }
             }.padding(10)
 
-            Image(systemName: picked ? "checkmark" : "chevron.right")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(picked ? ring : Color.white.opacity(0.18), in: Circle())
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(10)
+            HStack(spacing: 4) {
+                if picked {
+                    Text(isYou ? "D1" : "D2")
+                        .font(.caption2.weight(.black).monospaced())
+                        .foregroundStyle(.white)
+                }
+                Image(systemName: picked ? "checkmark" : "chevron.right")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, picked ? 8 : 0)
+            .frame(minWidth: 26, minHeight: 26)
+            .background(picked ? ring : Color.white.opacity(0.18), in: Capsule())
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .padding(10)
         }
         .frame(height: 168)
         .clipShape(RoundedRectangle(cornerRadius: 18))
@@ -291,24 +305,44 @@ struct DriverSelectView: View {
         .shadow(color: picked ? ring.opacity(0.45) : .clear, radius: 14, y: 6)
     }
 
+    @ViewBuilder
     private var cta: some View {
-        HButton(feedback: .success, action: { if canCompare { onCompare() } }) {
-            HStack(spacing: 8) {
-                if canCompare { Image(systemName: "bolt.fill").font(.system(size: 13, weight: .bold)) }
-                Text(ctaText).font(.system(size: 15, weight: .bold))
+        if #available(iOS 26.0, *), canCompare {
+            HButton(feedback: .success, action: { onCompare() }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bolt.fill").font(.footnote.weight(.bold))
+                    Text(ctaText).font(.subheadline.weight(.bold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .padding(.vertical, 6)
             }
-            .foregroundStyle(canCompare ? .white : F1.muted)
-            .frame(maxWidth: .infinity).padding(.vertical, 15)
-            .background {
-                if canCompare {
-                    Capsule().fill(F1.redGradient).shadow(color: F1.red.opacity(0.6), radius: 14, y: 4)
-                } else { Capsule().fill(F1.surfaceHi) }
+            .buttonStyle(.glassProminent)
+            .tint(F1.red)
+            .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 4)
+            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: canCompare)
+        } else {
+            HButton(feedback: .success, action: { if canCompare { onCompare() } }) {
+                HStack(spacing: 8) {
+                    if canCompare { Image(systemName: "bolt.fill").font(.footnote.weight(.bold)) }
+                    Text(ctaText).font(.subheadline.weight(.bold))
+                }
+                .foregroundStyle(canCompare ? .white : F1.muted)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .padding(.vertical, 6)
+                .background {
+                    if canCompare {
+                        Capsule().fill(F1.redGradient).shadow(color: F1.red.opacity(0.6), radius: 14, y: 4)
+                    } else { Capsule().fill(F1.surfaceHi) }
+                }
             }
+            .buttonStyle(PressStyle())
+            .disabled(!canCompare)
+            .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 4)
+            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: canCompare)
         }
-        .buttonStyle(PressStyle())
-        .disabled(!canCompare)
-        .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 4)
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: canCompare)
     }
 
     private var ctaText: String {
